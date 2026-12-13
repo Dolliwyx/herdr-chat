@@ -417,6 +417,12 @@ function agentCard(it, d, c) {
   const kids = (c.children?.get(it.id) ?? []).filter((k) => k.kind !== "assistant" || k.text?.trim());
   const open = c.expanded.has(`kids:${it.id}`);
   const live = open ? [] : cardLive(it, c.children);
+  const p = d.progress;
+  const stats = kids.length ? plural(kids.length, "step") : [
+    p?.background ? "Background" : "",
+    p?.toolUses != null ? plural(p.toolUses, "tool use") : "",
+    p?.turns ? plural(p.turns, "turn") : "",
+  ].filter(Boolean).join(" · ");
   const head = h_flex().id(`agent-${it.id}`).h(34).px(10).gap(8).items_center().cursor_pointer()
     .hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`kids:${it.id}`, cx))
     .child(icon("bot", 13).text_color(t.dim))
@@ -424,7 +430,7 @@ function agentCard(it, d, c) {
     .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(d.description || it.title || it.name))
     .when(Boolean(d.agentType), (e) => e.child(chip(d.agentType, t.muted, t)))
     .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
-      .child(plural(kids.length, "step")).child(icon(open ? "chevron-down" : "chevron-right", 11)))
+      .child(stats).child(icon(open ? "chevron-down" : "chevron-right", 11)))
     .when(it.durationMs != null && it.durationMs >= 100, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(it.durationMs))))
     .child(statusIcon(it.status, t));
   let body = null;
@@ -434,6 +440,16 @@ function agentCard(it, d, c) {
         : k.kind === "assistant" ? div().px(2).text_size(13.5).line_height("20px").child(blocks(k, c)) : item(k, c))));
   } else if (live.length) {
     body = v_flex().border_t_1().border_color(c.line).px(10).py(6).gap(4).children(live.map((k) => liveRow(k, c)));
+  } else if (open) {
+    const full = c.full.get(it.id);
+    const out = full ?? it.output;
+    body = v_flex().border_t_1().border_color(c.line).px(10).py(8).gap(6)
+      .when(it.outputTruncated && full == null, (e) => e.child(div().id(`more-${it.id}`).text_color(t.accent)
+        .cursor_pointer().on_click((_e, cx) => c.more(it.id, cx)).child("Show all")))
+      .child(div().text_size(13.5).child(prose(`result-${it.id}`, out || (it.status === "running" ? "Running…" : "No output"), c.openLink)))
+      .when(Boolean(out), (e) => e.child(copyButton(`out:${it.id}`, out, c, { label: "Copy output" })));
+  } else if (!kids.length && it.status === "running" && it.output) {
+    body = div().border_t_1().border_color(c.line).px(10).py(6).text_size(12).text_color(t.muted).truncate().child(it.output);
   }
   return v_flex().rounded(10).overflow_hidden().border_1().border_color(it.status === "error" ? alpha(t.ansi1, 0.45) : t.border).bg(t.surface)
     .child(head).children(body ? [body] : []);

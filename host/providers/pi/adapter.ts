@@ -98,8 +98,49 @@ export function assistantEnd(m: Rec): EventOf<"assistant_end"> {
   };
 }
 
+function agentProgress(d: Rec) {
+  return { toolUses: num(d.toolUses), turns: num(d.turnCount), ...(d.status === "background" ? { background: true } : {}) };
+}
+
+function toolEnd(ev: Rec, result: Rec, background: Map<string, string>): EventOf<"tool_ended"> {
+  const name = str(ev.toolName) ?? "tool";
+  const callId = String(ev.toolCallId);
+  const d = name === "Agent" ? result?.details : undefined;
+  if (d?.status === "background" && str(d.agentId)) background.set(d.agentId, callId);
+  return {
+    type: "tool_ended", callId, name, args: ev.args, isError: ev.isError === true || d?.status === "error" || d?.status === "stopped",
+    output: resultText(result), images: resultImages(result), result, durationMs: num(d?.durationMs) ?? num(ev.durationMs),
+    ...(d ? { agent: agentProgress(d) } : {}),
+  };
+}
+
+function customEvents(m: Rec, background: Map<string, string>, ts?: number): NormalizedEvent[] {
+  if (m.display === false) return [];
+  const events: NormalizedEvent[] = [];
+  const customType = str(m.customType) ?? "custom";
+  const d = m.details;
+  // One notification can finish several launches, mixed with unrelated workflow results.
+  if (customType === "subagent-notification" && d) {
+    const batch = [d, ...(Array.isArray(d.others) ? d.others : [])];
+    for (const x of batch) {
+      const callId = background.get(x?.id);
+      const output = str(x?.error) || str(x?.resultPreview);
+      if (!callId || !output) continue;
+      background.delete(x.id);
+      events.push({
+        type: "tool_ended", name: "Agent", callId, agent: agentProgress(x), durationMs: num(x.durationMs),
+        isError: x.status === "error" || x.status === "stopped", output, ts,
+      });
+    }
+    if (events.length === batch.length) return events;
+  }
+  events.push({ type: "custom", customType, text: contentText(m.content), ts });
+  if (ts === undefined) events.push({ type: "run_cause", text: `Started by ${str(m.customType) ?? "an extension"}.` });
+  return events;
+}
+
 /** `get_messages` → the events that rebuild the timeline. */
-export function historyEvents(messages: Rec[]): NormalizedEvent[] {
+export function historyEvents(messages: Rec[], background = new Map<string, string>()): NormalizedEvent[] {
   const out: NormalizedEvent[] = [];
   for (const m of messages) {
     const ts = num(m.timestamp) ?? Date.now();
@@ -110,17 +151,11 @@ export function historyEvents(messages: Rec[]): NormalizedEvent[] {
       case "assistant":
         out.push({ ...assistantEnd(m), ts });
         break;
-      case "toolResult": {
-        const result = { content: m.content, details: m.details };
-        const durationMs = num(m.durationMs);
-        out.push({
-          type: "tool_ended", callId: String(m.toolCallId), name: str(m.toolName) ?? "tool", isError: m.isError === true,
-          output: resultText(result), images: resultImages(result), result, ...(durationMs !== undefined ? { durationMs } : {}), ts,
-        });
+      case "toolResult":
+        out.push({ ...toolEnd(m, { content: m.content, details: m.details }, background), ts });
         break;
-      }
       case "custom":
-        if (m.display !== false) out.push({ type: "custom", customType: str(m.customType) ?? "custom", text: contentText(m.content), ts });
+        out.push(...customEvents(m, background, ts));
         break;
       case "bashExecution": {
         const callId = newId("bash");
@@ -156,6 +191,7 @@ export class PiAdapter implements ProviderAdapter {
   private proc: PiProcess | null = null;
   private host: AdapterHost | null = null;
   private activity = 0;
+  private background = new Map<string, string>();
   private probeTimer: NodeJS.Timeout | null = null;
   /**
    * The host's messages Pi hasn't echoed yet, oldest first. Pi has no message
@@ -299,9 +335,8 @@ export class PiAdapter implements ProviderAdapter {
         if (m.role === "user") {
           const clientId = this.takeEchoed();
           this.emit({ type: "user_message", ...userText(echoText(m.content)), images: countImages(m.content), imageBlocks: imageBlocks(m.content), ...(clientId ? { clientId } : {}) });
-        } else if (m.role === "custom" && m.display !== false) {
-          this.emit({ type: "custom", customType: String(m.customType ?? "custom"), text: contentText(m.content) });
-          this.emit({ type: "run_cause", text: `Started by ${m.customType ?? "an extension"}.` });
+        } else if (m.role === "custom") {
+          for (const event of customEvents(m, this.background)) this.emit(event);
         } else if (m.role === "assistant") {
           this.emit({ type: "assistant_start" });
         }
@@ -316,20 +351,18 @@ export class PiAdapter implements ProviderAdapter {
       case "tool_execution_start":
         this.emit({ type: "tool_started", callId: String(ev.toolCallId), name: str(ev.toolName) ?? "tool", args: ev.args });
         return;
-      case "tool_execution_update":
+      case "tool_execution_update": {
+        const d = ev.toolName === "Agent" ? ev.partialResult?.details : undefined;
         this.emit({
           type: "tool_progress", callId: String(ev.toolCallId), name: str(ev.toolName) ?? "tool", args: ev.args,
-          ...(ev.partialResult !== undefined ? { output: resultText(ev.partialResult) } : {}),
-        });
-        return;
-      case "tool_execution_end": {
-        const durationMs = num(ev.durationMs);
-        this.emit({
-          type: "tool_ended", callId: String(ev.toolCallId), name: str(ev.toolName) ?? "tool", args: ev.args, isError: ev.isError === true,
-          output: resultText(ev.result), images: resultImages(ev.result), result: ev.result, ...(durationMs !== undefined ? { durationMs } : {}),
+          ...(ev.partialResult !== undefined ? { output: str(d?.activity) || resultText(ev.partialResult) } : {}),
+          ...(d ? { agent: agentProgress(d), durationMs: num(d.durationMs) } : {}),
         });
         return;
       }
+      case "tool_execution_end":
+        this.emit(toolEnd(ev, ev.result, this.background));
+        return;
       case "queue_update": {
         const steering = (ev.steering ?? []).map(String);
         const followUp = (ev.followUp ?? []).map(String);
@@ -605,7 +638,8 @@ export class PiAdapter implements ProviderAdapter {
 
   async history(): Promise<NormalizedEvent[]> {
     const data = (await this.require().request("get_messages", {}, 30_000)) as Rec;
-    return historyEvents(Array.isArray(data?.messages) ? data.messages : []);
+    this.background.clear();
+    return historyEvents(Array.isArray(data?.messages) ? data.messages : [], this.background);
   }
 
   // As Pi's own picker (Tab for `all`), plus the current session's folder (a --session given by path).
@@ -712,6 +746,7 @@ export class PiAdapter implements ProviderAdapter {
   }
 
   private async afterSessionChange(): Promise<void> {
+    this.background.clear();
     this.applyState((await this.require().request("get_state", {}, 15_000)) as Rec);
   }
 

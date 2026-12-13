@@ -20,6 +20,8 @@ export const LIMITS = {
 export type UserSource = "composer" | "external" | "queued" | "extension";
 export type StopReason = "stop" | "length" | "toolUse" | "error" | "aborted";
 
+export type AgentProgress = { toolUses?: number; turns?: number; background?: boolean };
+
 export type ToolDetail =
   | { type: "bash"; command: string; exitCode?: number | null }
   | { type: "read"; path: string; offset?: number; limit?: number }
@@ -27,7 +29,7 @@ export type ToolDetail =
   | { type: "write"; path: string; bytes?: number }
   | { type: "search"; tool: string; query?: string; path?: string }
   | { type: "web"; tool: "fetch" | "search"; url?: string; query?: string }
-  | { type: "agent"; description: string; agentType?: string }
+  | { type: "agent"; description: string; agentType?: string; progress?: AgentProgress }
   | { type: "generic"; server?: string; tool: string };
 
 /** Every item may carry `parent`: the id of the tool item (a subagent) whose run produced it. */
@@ -473,6 +475,8 @@ export class Timeline {
         const t = this.toolItem(ev.callId, ev.name, ev.args, now);
         if (Timeline.finished(t)) return true;
         if (t.status === "pending") t.status = "running";
+        if (ev.agent && t.detail.type === "agent") t.detail.progress = ev.agent;
+        if (ev.durationMs !== undefined) t.durationMs = ev.durationMs;
         if (ev.output !== undefined && (ev.output || t.output)) this.setToolOutput(t, ev.output);
         this.dirty.add(t.id);
         return true;
@@ -493,6 +497,7 @@ export class Timeline {
     if (!t.imageFiles && ev.images?.length) this.attachImages(t, ev.images);
     const ran = t.status !== "pending";
     t.status = ev.declined ? "declined" : ev.isError ? "error" : "done";
+    if (ev.agent && t.detail.type === "agent") t.detail.progress = ev.agent;
     if (ev.durationMs !== undefined) t.durationMs = ev.durationMs;
     else if (ran) t.durationMs ??= Math.max(0, Date.now() - t.ts);
     t.detail = applyResult(this.tools, t.name, t.detail, ev.result, ev.isError, text, this.cwd);

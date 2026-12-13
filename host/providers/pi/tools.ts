@@ -5,6 +5,7 @@ import type { ToolMap } from "../../tools.ts";
 export const PI_TOOLS: ToolMap = {
   names: {
     bash: "bash", shell: "bash", powershell: "bash",
+    agent: "agent",
     read: "read",
     edit: "edit", multiedit: "edit", str_replace: "edit",
     write: "write",

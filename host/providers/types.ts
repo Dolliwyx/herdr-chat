@@ -5,7 +5,7 @@
 // sees: phase and settle, items, coalescing, blocks/highlighting/mermaid,
 // images on disk, the transcript, OSC 7501, `hc send`, the registry, session
 // locks and the built-in slash commands.
-import type { ToolDetail, UserSource, StopReason, Usage, NoticeItem, PlanStep } from "../timeline.ts";
+import type { AgentProgress, ToolDetail, UserSource, StopReason, Usage, NoticeItem, PlanStep } from "../timeline.ts";
 import type { ToolMap } from "../tools.ts";
 
 export type { ToolDetail, UserSource, StopReason, Usage, PlanStep };
@@ -172,7 +172,7 @@ export type NormalizedEvent = Common &
     | { type: "tool_call"; index?: number; callId: string; name: string; args: unknown }
     | { type: "tool_started"; callId: string; name: string; args?: unknown }
     /** `output` is the whole output so far, not a delta. */
-    | { type: "tool_progress"; callId: string; name: string; args?: unknown; output?: string }
+    | { type: "tool_progress"; callId: string; name: string; args?: unknown; output?: string; agent?: AgentProgress; durationMs?: number }
     /**
      * `result` is the agent's native result, read by the shared tool
      * classifier (exit codes, diffs). `declined`: permission denied or blocked
@@ -180,7 +180,7 @@ export type NormalizedEvent = Common &
      */
     | {
         type: "tool_ended"; callId: string; name: string; args?: unknown; isError: boolean; declined?: boolean;
-        output: string; images?: ImageBlock[]; result?: unknown; durationMs?: number; lostBytes?: number;
+        output: string; images?: ImageBlock[]; result?: unknown; durationMs?: number; lostBytes?: number; agent?: AgentProgress;
       }
     /** The agent's plan: it replaces the chat's plan. No steps: the plan is gone. */
     | { type: "plan"; parent?: undefined; explanation?: string; steps: PlanStep[] }

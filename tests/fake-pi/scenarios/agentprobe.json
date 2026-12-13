@@ -1,0 +1,16 @@
+{
+  "default": [
+    {"assistant":{"tools":[{"id":"a","name":"Agent","args":{"description":"Review the docs","subagent_type":"Explore","prompt":"Check links"}}]}},
+    {"emit":{"type":"tool_execution_update","toolCallId":"a","toolName":"Agent","partialResult":{"content":[{"type":"text","text":"2 tool uses..."}],"details":{"status":"running","activity":"Reading README.md","toolUses":2,"turnCount":1,"durationMs":1200}}}},
+    {"wait":1800},
+    {"tool":{"id":"a","name":"Agent","output":"All links work.","details":{"status":"completed","toolUses":3,"turnCount":2,"durationMs":2400}}},
+    {"assistant":{"text":"Checking examples next.","tools":[{"id":"b","name":"Agent","args":{"description":"Check examples","subagent_type":"Explore","run_in_background":true}}]}},
+    {"tool":{"id":"b","name":"Agent","output":"Agent launched","details":{"status":"background","agentId":"job","durationMs":0}}},
+    {"wait":650},
+    {"emit":[
+      {"type":"message_start","message":{"role":"custom","customType":"subagent-notification","display":true,"content":"Agent finished","details":{"id":"job","description":"Check examples","status":"completed","resultPreview":"Examples pass.","durationMs":1500,"toolUses":4}}},
+      {"type":"message_end","message":{"role":"custom","customType":"subagent-notification","display":true,"content":"Agent finished","details":{"id":"job","description":"Check examples","status":"completed","resultPreview":"Examples pass.","durationMs":1500,"toolUses":4}}}
+    ]},
+    {"assistant":{"text":"Review complete."}}
+  ]
+}
