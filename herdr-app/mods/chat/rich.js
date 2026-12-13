@@ -6,7 +6,7 @@
 
 import { div, image } from "gpui-kit";
 import { appHome } from "herdr";
-import { v_flex, h_flex, TextView } from "gpui-base";
+import { v_flex, h_flex, Table, TableRow, TableHead, TableCell, TextView } from "gpui-base";
 import { alpha, codeLine, homeRel, icon, plural, spinner } from "./util.js";
 import { SPACE } from "./space.js";
 
@@ -61,11 +61,77 @@ export function mdChunks(text) {
 // The space above a piece of an answer, after `prev` (null: the first).
 const above = (heading, prev) => (prev == null ? 0 : heading ? SPACE.headingAbove : prev.heading ? SPACE.headingBelow : SPACE.block);
 
-// Markdown as its chunks, spaced (one TextView when it's one chunk).
-export function markdown(id, text, onLink) {
+function tableCells(line) {
+  const parts = line.trim().split(/(?<!\\)\|/);
+  if (parts[0] === "") parts.shift();
+  if (parts.at(-1) === "") parts.pop();
+  return parts.map((s) => s.trim().replace(/\\\|/g, "|"));
+}
+
+// Each cell is inline Markdown, not a new heading, list or horizontal rule.
+function inlineCell(text) {
+  if (!text) return " ";
+  if (LIST.test(text)) return text.replace(/^(\d*)(.)/, "$1\\$2");
+  if (HEADING.test(text) || /^>|^([-_*])(?: *\1){2,}$/.test(text)) return `\\${text}`;
+  return text;
+}
+
+// Only take over standalone pipe tables. Leave mixed blocks, references and
+// incomplete separators in the native Markdown view, including while streaming.
+function markdownTable(id, text, copyId, c) {
+  if (!text.includes("|") || !text.includes("\n") || REFDEF.test(text)) return null;
+  const lines = text.split("\n");
+  if (!lines[0].includes("|") || !lines[1].includes("|") || !/^[ |:\t-]+$/.test(lines[1])) return null;
+  if (/^(?: {4}|\t| {0,3}>)/.test(text) || LIST.test(text) || FENCE.test(text)) return null;
+  const head = tableCells(lines[0]), rules = tableCells(lines[1]);
+  if (!head.length || head.length !== rules.length || !rules.every((s) => /^:?-+:?$/.test(s))) return null;
+  // Don't expand a sparse or enormous table into thousands of TextViews.
+  if (head.length * (lines.length - 1) > 2000) return null;
+  const rows = [head];
+  for (const line of lines.slice(2)) {
+    if (!line.includes("|")) return null;
+    const row = tableCells(line);
+    if (row.length > head.length) return null;
+    rows.push(row);
+  }
+
+  // Share column widths across rows. Let long prose wrap and wide tables scroll.
+  const gap = 24;
+  const columns = rules.map((rule, j) => {
+    let width = 48;
+    for (const row of rows) {
+      const label = (row[j] ?? "").replace(/\]\([^)]*\)/g, "]");
+      width = Math.max(width, label.length * 8);
+    }
+    return { rule, min: Math.min(120, width), weight: Math.min(384, width) };
+  });
+  const minWidth = columns.reduce((sum, col) => sum + col.min, 0) + gap * (columns.length - 1);
+  const table = Table.new(id).accessibility_label(head.join(", ")).row_count(rows.length).column_count(head.length)
+    .flex().flex_col().w_full().min_w(minWidth)
+    .children(rows.map((row, i) => TableRow.new(`${id}-${i}`, i + 1).flex().items_start()
+      .border_b_1().border_color(alpha(c.t.border, 0.6)).py(i ? 7 : 9).gap(gap)
+      .children(columns.map(({ rule, min, weight }, j) => {
+        const cellId = `${id}-${i}-${j}`;
+        const cell = (i ? TableCell : TableHead).new(cellId, j + 1).flex_basis(0).flex_grow(weight).min_w(min);
+        if (rule.startsWith(":") && rule.endsWith(":")) cell.text_center();
+        else if (rule.endsWith(":")) cell.text_right();
+        const content = prose(`${cellId}-text`, inlineCell(row[j]), c.openLink);
+        return cell.child(i ? content : content.font_semibold());
+      }))));
+  return v_flex().w_full().min_w(0).text_size(14)
+    .child(div().id(`${id}-scroll`).w_full().overflow_x_scrollbar().child(table))
+    .child(h_flex().mt(2).justify_end().child(copyButton(copyId, text, c, { tooltip: "Copy table" })));
+}
+
+export function markdown(key, text, c) {
+  const id = `md-${key.replace(":", "-")}`;
   const parts = mdChunks(text || " ");
-  if (parts.length === 1) return prose(id, parts[0].text, onLink);
-  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(prose(`${id}-${j}`, p.text, onLink))));
+  const render = (p, j) => {
+    const part = parts.length === 1 ? id : `${id}-${j}`;
+    return markdownTable(part, p.text, `table:${j}:${key}`, c) ?? prose(part, p.text, c.openLink);
+  };
+  if (parts.length === 1) return render(parts[0], 0);
+  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(render(p, j))));
 }
 
 // Whether a block starts or ends with a heading (for the space around it).
@@ -136,7 +202,7 @@ export function blocks(it, c) {
     let el;
     if (b.type === "code") el = (!b.open && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c);
     else if (b.type === "mermaid") el = mermaid(key, b, c);
-    else el = c.codeView?.(key) || markdown(`md-${key.replace(":", "-")}`, b.text, c.openLink);
+    else el = c.codeView?.(key) || markdown(key, b.text, c);
     return div().pt(gap).child(el);
   }));
 }
@@ -146,12 +212,12 @@ function plainLines(code) {
 }
 
 // A copy button that shows ✓ for 1.5 s after copying.
-export function copyButton(id, text, c, { size = 12, label = null } = {}) {
+export function copyButton(id, text, c, { size = 12, label = null, tooltip = "Copy" } = {}) {
   const t = c.t;
   const done = c.copied(id);
   return h_flex().id(`copy-${id}`).h(22).px(6).gap(5).items_center().rounded(6).cursor_pointer()
     .text_size(11.5).text_color(done ? t.ansi2 : t.dim).hover((s) => s.bg(t.hover).text_color(done ? t.ansi2 : t.foreground))
-    .tooltip(done ? "Copied" : "Copy").on_click((_e, cx) => c.copy(id, text, cx))
+    .tooltip(done ? "Copied" : tooltip).on_click((_e, cx) => c.copy(id, text, cx))
     .child(icon(done ? "check" : "copy", size)).when(Boolean(label), (e) => e.child(done ? "Copied" : label));
 }
 

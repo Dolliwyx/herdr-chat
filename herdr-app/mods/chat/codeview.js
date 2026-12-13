@@ -44,10 +44,14 @@ export class CodeView extends View {
 
   render() {
     const p = this.p;
-    if (p.markdown != null) return markdown(p.id, p.markdown, (url, cx) => owners.get(p.owner)?.openLink(url, cx));
     const t = theme();
     const key = p.key;
     const owner = () => owners.get(p.owner);
+    if (p.markdown != null) return markdown(key, p.markdown, {
+      t, openLink: (url, cx) => owner()?.openLink(url, cx),
+      copy: (id, text, cx) => owner()?.copy(id, text, cx),
+      copied: (id) => owner()?.copiedAt.has(id),
+    });
     const c = {
       t, mono: monoFont(), line: alpha(t.border, 0.7), codeBg: t.background,
       expanded: new Set(p.full ? [`code:${key}`] : []),

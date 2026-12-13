@@ -406,7 +406,7 @@ export default class HerdrChat extends View {
     if (this.copiedAt.size) for (const [k, at] of this.copiedAt) if (Date.now() - at > 1500) {
       this.copiedAt.delete(k);
       changed = true;
-      if (k.startsWith("code:")) this.setCodeProps(k.slice(5), null, cx);
+      this.refreshCopy(k, cx);
     }
     if (this.flashText && Date.now() - this.flashText.at > 6000) { this.flashText = null; changed = true; }
     if (this.confirmClose && Date.now() - this.confirmClose > 10000) { this.confirmClose = null; changed = true; }
@@ -784,7 +784,7 @@ export default class HerdrChat extends View {
     const cur = this.codeViews.get(key);
     const block = b ?? cur?.block;
     if (!block) return;
-    const props = block.type === "markdown" ? { owner: this.uid, key, markdown: block.text ?? "", id: `md-${key.replace(":", "-")}` }
+    const props = block.type === "markdown" ? { owner: this.uid, key, markdown: block.text ?? "" }
       : { owner: this.uid, key, lang: block.lang ?? null, code: block.code ?? "", lines: block.lines ?? null,
         full: this.expanded.has(`code:${key}`), copied: this.copiedAt.has(`code:${key}`) };
     if (!cur) {
@@ -1582,12 +1582,19 @@ export default class HerdrChat extends View {
     this.flash(`Copied ${text.length} character${text.length === 1 ? "" : "s"}`, cx);
   }
 
+  refreshCopy(id, cx) {
+    if (id.startsWith("code:")) this.setCodeProps(id.slice(5), null, cx);
+    const table = /^table:\d+:(.+)$/.exec(id);
+    const view = table && this.codeViews.get(table[1]);
+    if (view) cx.notify(view.entity);
+  }
+
   copy(id, text, cx) {
     cx.write_to_clipboard(text ?? "");
     this.copied = (text ?? "").length;
     this.copiedAt.set(id, Date.now());
     this.lastCopy = { id, len: (text ?? "").length };
-    if (id.startsWith("code:")) this.setCodeProps(id.slice(5), null, cx);
+    this.refreshCopy(id, cx);
     this.debug.mark();
     cx.notify();
   }

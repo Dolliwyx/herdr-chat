@@ -60,6 +60,7 @@ composer becomes a single rounded card:
   | punctuation, operator | `muted` |
 
   Prose stays in `TextView.markdown`.
+- **Tables:** standalone Markdown tables in answers fill the column, with semibold headers, a fine rule below each row and no outer grid. Cells wrap, and wide tables scroll sideways. The copy button below a table copies just its Markdown. Mixed Markdown blocks, reference links and tables over 2,000 cells keep the native renderer.
 - **Mermaid:** a closed ```` ```mermaid ```` block renders as a diagram image (host SVG) with a "Show source" toggle and a click to enlarge (overlay window). If the SVG fails, the host's ASCII box art in monospace takes its place. While the fence is still streaming, show the source as a code block.
 - **Diffs (edit tool):** line-number gutter, +/− tints, syntax highlighting inside lines, hunk headers dim. Collapsed cards show `Edit src/x.ts  +3 −1`.
 - **read tool:** the expanded card shows the file excerpt highlighted by extension, with line numbers.
