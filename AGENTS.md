@@ -4,7 +4,8 @@ A native chat for coding agents (Pi, Claude Code, Codex, Antigravity) in the [He
 app, in place of their terminal UIs. Each agent is the CLI the person already uses, with their login, settings and
 sessions; the chat only draws it.
 
-It has one side, the Herdr app: the chat is a set of app mods.
+I customized this Herdr app mod for my own workflow. Assume it’s installed in my local Herdr app.
+To see how the chat looks firsthand, run `herdr-app shot /tmp/herdr-chat.png` and inspect the screenshot.
 
 ## Where things are
 
