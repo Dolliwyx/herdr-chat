@@ -3,7 +3,7 @@
 // As an overlay (`mod.open:new-chat`, the "open" key: cmd-i): the agents that are
 // installed (Pi, Claude Code, Codex, Antigravity, omp, Devin: knownAgents; until it answers, its last
 // answer, else every one), then Terminal. A new tab with the chat (mod chat, props {chat,
-// cwd, provider}), or a shell, for the focused terminal's folder (else the space's). Keys:
+// cwd, provider}), or a shell, in the current space (←→ to choose another). Keys:
 // p / c / x / a / o / d / t pick (the launcher has no text field, so letters are always picks),
 // 1–7 the rows as numbered on screen, ↑↓ move, Enter opens the selected one (the last
 // choice, kept in <appHome>/data/herdr-chat/launcher.json), Esc closes. The dialog
@@ -60,7 +60,7 @@ const PREFS = () => `${appHome()}/data/herdr-chat/launcher.json`;
 // knownAgents' last answer (agent id → installed), so a launcher opens with the right rows.
 const INSTALLED_CACHE = "new-chat.installed";
 
-const openChoice = (c) => (c.isTerminal ? openTerminal() : openChat(c.id));
+const currentSpace = (all, f) => all.find((s) => s.active) ?? all.find((s) => s.id === f?.space);
 const failTitle = (c) => (c?.isTerminal ? "New terminal" : "New chat");
 
 async function rememberLast(id) {
@@ -68,22 +68,23 @@ async function rememberLast(id) {
   await fs.writeFile(PREFS(), JSON.stringify({ last: id }));
 }
 
-/** A shell in a new tab (the default shell, as Herdr's own new tab), in the focused terminal's folder (else the space's). */
-async function openTerminal() {
-  const f = focused();
-  const space = spaces().find((s) => s.id === f?.space);
-  const folder = f?.cwd || space?.folder || null;
-  run("tab.new", { ...(space ? { space: space.id } : {}), ...(folder ? { folder } : {}) });
-  await rememberLast("terminal");
-}
-
-async function openChat(provider) {
+async function openChoice(choice, destination) {
   const f = focused();
   const all = spaces();
-  const space = all.find((s) => s.active) ?? all.find((s) => s.id === f?.space);
+  const space = destination != null ? all.find((s) => s.id === destination)
+    : choice.isTerminal ? all.find((s) => s.id === f?.space) : currentSpace(all, f);
+  if (destination != null && !space) throw new Error("That space no longer exists. Open the launcher and choose another space.");
+  const target = space ? { space: space.id } : {};
+  const sameFocus = destination == null || destination === f?.space;
+  if (choice.isTerminal) {
+    const folder = (sameFocus && f?.cwd) || space?.folder;
+    run("tab.new", { ...target, ...(folder ? { folder } : {}) });
+    return rememberLast("terminal");
+  }
+  const provider = choice.id;
   // Another machine's (`hc machine`) focused terminal or space: its folder is there, a chat's host would run here.
   // A focused layout block or window terminal (pane null) isn't the space's; Herdr's own mods tell it the same way.
-  const terminalMachine = f?.pane === null && machineOf(f.terminal);
+  const terminalMachine = sameFocus && f?.pane === null && machineOf(f.terminal);
   const machine = terminalMachine || space?.machine;
   if (machine) throw new Error(`${terminalMachine ? "This terminal" : "This space"} is on ${machine}: chats run on this computer only.`);
   // Match T3's project folder, even when the selected pane is a mod with no cwd.
@@ -91,7 +92,7 @@ async function openChat(provider) {
   const live = panes().find((p) => p.cwd && tabs.has(p.tab));
   const cwd = backendPath((f?.space === space?.id && f?.cwd) || live?.cwd || space?.folder || null);
   const chat = `c-${hexId(8)}`;
-  run("tab.new", { ...(space ? { space: space.id } : {}), name: provider, mod: "chat", props: { chat, provider, ...(cwd ? { cwd } : {}) } });
+  run("tab.new", { ...target, name: provider, mod: "chat", props: { chat, provider, ...(cwd ? { cwd } : {}) } });
   await rememberLast(provider);
 }
 
@@ -366,6 +367,8 @@ export default class NewChat extends View {
       });
       return;
     }
+    this.destinations = spaces();
+    this.destination = this.destinations.length > 1 ? (currentSpace(this.destinations, focused()) ?? this.destinations[0]).id : null;
     this.picked = null; // the row the person moved to with ↑↓ (an id), else null
     this.last = null; // the last choice (launcher.json)
     this.done = false;
@@ -415,6 +418,14 @@ export default class NewChat extends View {
     return 0;
   }
 
+  cycleSpace(step, cx) {
+    const all = this.destinations;
+    if (this.done || all.length < 2) return;
+    const i = all.findIndex((s) => s.id === this.destination);
+    this.destination = all[(i + step + all.length) % all.length].id;
+    cx.notify();
+  }
+
   open(i, cx) {
     const list = this.visible();
     if (this.done || i < 0 || i >= list.length) return;
@@ -423,7 +434,7 @@ export default class NewChat extends View {
     const overlay = props()?.overlay;
     cx.spawn(async () => {
       try {
-        await openChoice(choice);
+        await openChoice(choice, this.destination);
       } catch (e) {
         toast({ title: failTitle(choice), body: String(e?.message ?? e), level: "error" });
       } finally {
@@ -441,6 +452,7 @@ export default class NewChat extends View {
       const idx = Number(k) - 1;
       if (list[idx]) this.open(idx, cx);
     }
+    else if (k === "left" || k === "right") return this.cycleSpace(k === "left" ? -1 : 1, cx);
     else if (k === "up") this.picked = list[(this.selected(list) + list.length - 1) % list.length].id;
     else if (k === "down" || k === "tab") this.picked = list[(this.selected(list) + 1) % list.length].id;
     else if (k === "enter") this.open(this.selected(list), cx);
@@ -461,9 +473,17 @@ export default class NewChat extends View {
     const sel = this.selected(list);
     const nums = list.map((_c, i) => String(i + 1)).join("/");
     const letters = list.map((c) => c.letter.toUpperCase()).join(" ");
+    const index = this.destinations.findIndex((s) => s.id === this.destination);
+    const arrow = (key, step) => badge(key).id(step < 0 ? "space-prev" : "space-next").flex_none().px(8).py(3)
+      .text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.cycleSpace(step, cx));
     return v_flex().id("launcher").w_full().min_h(0).p(8).gap(2).bg(t.popover).text_color(t.foreground)
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .child(div().px(8).pt(4).pb(6).text_size(11.5).text_color(t.dim).child("New chat"))
+      .when(index >= 0, (e) => e.child(h_flex().h(30).px(8).gap(6).items_center().text_size(12)
+        .child(div().flex_none().text_color(t.dim).child("Space"))
+        .child(div().flex_1().min_w(0).truncate().child(this.destinations[index].name || "Untitled"))
+        .child(div().flex_none().text_color(t.dim).child(`${index + 1}/${this.destinations.length}`))
+        .child(arrow("←", -1)).child(arrow("→", 1))))
       .children(list.map((c, i) => h_flex().id(`choice-${c.id}`).h(36).px(10).gap(10).items_center().rounded(8).cursor_pointer()
         .when(i === sel, (e) => e.bg(t.selected))
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.open(i, cx))
