@@ -39,6 +39,7 @@ import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan, toolOutput } from "./cards.js";
 import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
 import { space } from "./space.js";
+import { answerPages, answerRows } from "./rich.js";
 import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
 import { openFile } from "./files.js";
 import { backendPath } from "./platform.js";
@@ -742,11 +743,12 @@ export default class HerdrChat extends View {
     for (let i = Math.max(0, items.length - 400); i < items.length; i++) {
       const it = items[i];
       if (it.kind !== "assistant" || !it.blocks?.length) continue;
-      const last = it.blocks.length - 1;
-      it.blocks.forEach((b, k) => {
+      const blocks = answerPages(it) ?? it.blocks;
+      const last = blocks.length - 1;
+      blocks.forEach((b, k) => {
         // Markdown: once the stream moved past it. Code: once its fence closed.
         if (b.type === "markdown" ? it.streaming && k === last : b.type !== "code" || b.open) return;
-        const key = `${it.id}:${k}`;
+        const key = b.key ?? `${it.id}:${k}`;
         seen.add(key);
         this.setCodeProps(key, b, cx);
       });
@@ -2325,8 +2327,13 @@ export default class HerdrChat extends View {
     this.renders = (this.renders ?? 0) + 1;
     const t = theme();
     const s = this.store.state;
-    const rows = (this.rows = space(buildRows(this.store.items, s)));
-    this.children = rows.children;
+    if (this.rowsVersion !== this.store.version) {
+      const rows = space(buildRows(this.store.items, s));
+      this.children = rows.children;
+      this.rows = rows.flatMap(answerRows);
+      this.rowsVersion = this.store.version;
+    }
+    const rows = this.rows;
     const c = this.ctx(t);
     const empty = this.isEmpty();
     const banner = this.banner(t);

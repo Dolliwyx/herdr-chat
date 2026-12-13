@@ -45,7 +45,7 @@ export class Timeline {
   }
 
   h(r) {
-    return this.heights.get(r.id) ?? EST[r.kind === "item" ? r.item.kind : r.kind] ?? 60;
+    return this.heights.get(r.id) ?? r.estimate ?? EST[r.kind === "item" ? r.item.kind : r.kind] ?? 60;
   }
 
   scrollBy(dy) {
@@ -98,19 +98,24 @@ export class Timeline {
   // items: the rows (rows.js); row(r): its element; onNearTop(): page older
   // items; thumb: the scrollbar's color (drawn at the pane's edge while scrolled up).
   view(items, row, { onNearTop, thumb } = {}) {
-    let total = 0;
-    const offs = new Array(items.length);
-    for (let i = 0; i < items.length; i++) {
-      offs[i] = total;
-      total += this.h(items[i]);
+    if (this.laid?.items !== items || this.heightsChanged) {
+      const offs = new Array(items.length);
+      let total = 0;
+      for (let i = 0; i < items.length; i++) {
+        offs[i] = total;
+        total += this.h(items[i]);
+      }
+      this.total = total;
+      this.laid = { items, offs };
+      this.heightsChanged = false;
     }
-    this.total = total;
+    const { offs } = this.laid;
+    const total = this.total;
     if (this.anchor) {
       const top = this.sticky ? null : this.anchored(items, offs);
       if (top != null) this.top = top;
       this.anchor = null;
     }
-    this.laid = { items, offs };
     const rows = [];
     let place;
     if (this.sticky || total <= this.viewH) {
@@ -122,8 +127,13 @@ export class Timeline {
       place = (e) => (total <= this.viewH ? e.top(0) : e.bottom(0));
     } else {
       this.top = Math.max(0, Math.min(this.top, total - this.viewH));
-      let i = 0;
-      while (i < items.length && offs[i] + this.h(items[i]) < this.top - OVERSCAN) i++;
+      // First row whose bottom reaches the overscan, even deep in history.
+      let i = 0, end = items.length;
+      while (i < end) {
+        const mid = Math.floor((i + end) / 2);
+        if ((offs[mid + 1] ?? total) < this.top - OVERSCAN) i = mid + 1;
+        else end = mid;
+      }
       const first = i < items.length ? offs[i] : 0;
       while (i < items.length && offs[i] < this.top + this.viewH + OVERSCAN) rows.push(i++);
       place = (e) => e.top(first - this.top);
@@ -142,6 +152,7 @@ export class Timeline {
       if (old !== undefined && Math.abs(old - h) < 0.01) return;
       const was = this.h(it); // the height it was laid out with: its last measure, else the estimate
       this.heights.set(it.id, h);
+      this.heightsChanged = true;
       this.heightsSeen?.add(it.id, Math.round(h));
       // The rows after it move by as much, so their offsets (a prepend's anchor) do too.
       const off = this.offsets.get(it.id);

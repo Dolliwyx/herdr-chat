@@ -75,19 +75,68 @@ function edges(b) {
   return { first: HEADING.test(lines[0] ?? ""), last: HEADING.test(lines[lines.length - 1] ?? "") };
 }
 
+// A timeline row is the unit of layout. Keep whole Markdown chunks together
+// (notably loose lists, fences and reference links), but don't lay out thousands
+// of offscreen paragraphs for every wheel event. Store replaces changed items.
+const pages = new WeakMap();
+const PAGE = 32;
+// Short answers cost less as one native view than as several measured rows.
+const SPLIT_AFTER = 4 * PAGE;
+
+export function answerPages(it) {
+  if (it.parent || !it.blocks?.length) return null;
+  if (pages.has(it)) return pages.get(it);
+  const out = [];
+  for (const [i, b] of it.blocks.entries()) {
+    const key = `${it.id}:${i}`;
+    const parts = b.type === "markdown" && b.text?.length > SPLIT_AFTER ? mdChunks(b.text) : [];
+    if (parts.length <= SPLIT_AFTER) {
+      out.push({ ...b, key });
+      continue;
+    }
+    for (let j = 0; j < parts.length; j += PAGE) {
+      const slice = parts.slice(j, j + PAGE);
+      out.push({ type: "markdown", key: j ? `${key}:p${j}` : key, text: slice.map((p) => p.text).join("\n\n"), count: slice.length });
+    }
+  }
+  const result = out.length > it.blocks.length || out.length > PAGE ? out : null;
+  pages.set(it, result);
+  return result;
+}
+
+// Keep the original text and actions on the last page. Earlier pages have
+// just the answer body, and the "on its own" label belongs to the first.
+export function answerRows(r) {
+  const it = r.item;
+  const list = it?.kind === "assistant" && answerPages(it);
+  if (!list) return [r];
+  let prev = null;
+  return list.map((b, i) => {
+    const last = i === list.length - 1;
+    const id = i ? `page-${b.key}` : it.id;
+    const e = edges(b);
+    const gap = i ? above(e.first, { heading: prev.last }) : r.gap;
+    prev = e;
+    const item = last ? { ...it, autonomous: false, blocks: [b] }
+      : { id: `part-${b.key}`, kind: "assistant", text: it.text, blocks: [b], streaming: true, autonomous: !i && it.autonomous };
+    return { ...r, id, item, gap, slot: last && r.slot, footer: last && r.footer,
+      estimate: b.count && gap + b.count * SPACE.lineH + (b.count - 1) * SPACE.block };
+  });
+}
+
 // An assistant message's body.
 export function blocks(it, c) {
   const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
   let prev = null;
   return v_flex().min_w(0).children(list.map((b, i) => {
-    const key = `${it.id}:${i}`;
+    const key = b.key ?? `${it.id}:${i}`;
     const e = edges(b);
     const gap = above(e.first, prev && { heading: prev.last });
     prev = e;
     let el;
     if (b.type === "code") el = (!b.open && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c);
     else if (b.type === "mermaid") el = mermaid(key, b, c);
-    else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, b.text, c.openLink);
+    else el = c.codeView?.(key) || markdown(`md-${key.replace(":", "-")}`, b.text, c.openLink);
     return div().pt(gap).child(el);
   }));
 }
