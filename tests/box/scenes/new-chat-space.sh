@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# From a second space, open a Pi chat in the project without navigating there first.
+# Search from another space. Typing p in the filter must not launch Pi.
 set -euo pipefail
 app() { /opt/box/app.sh "$@"; }
 case ${1:?} in
@@ -11,7 +11,11 @@ case ${1:?} in
   play)
     app do mod.open:new-chat
     sleep 0.6
-    app key Left
+    app key slash
+    sleep 0.3
+    app type project
+    sleep 0.4
+    app key Return
     sleep 0.6
     app key p
     sleep 1.5

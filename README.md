@@ -96,10 +96,11 @@ window to "add the mod at github.com/ChmaraX/herdr-chat".
 
 ## Quick start
 
-1. **Open a chat.** Press ⌘I. With multiple spaces, use ←/→ or click the
-   arrows on the **Space** row to change where the new tab opens. It defaults
-   to the current space. Press **P**i, **C**laude Code, Code**X**, **A**ntigravity
-   or **T**erminal. Chats require a local space.
+1. **Open a chat.** Press ⌘I. The new tab defaults to the current space.
+   With multiple spaces, use ←/→ to switch or click **Space** (or press `/`)
+   to search by name. Click a result or use ↑/↓ and Enter to select it.
+   Esc cancels the search. Then press **P**i, **C**laude Code, Code**X**,
+   **A**ntigravity or **T**erminal. Chats require a local space.
 2. **Talk to it.** Enter sends. `@` finds files; paste or drop an image to
    attach it. While it works, Enter steers and ⌥Enter queues; Esc stops.
 3. **Pick a model or effort.** Click the chips under the composer, or

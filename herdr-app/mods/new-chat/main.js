@@ -3,8 +3,8 @@
 // As an overlay (`mod.open:new-chat`, the "open" key: cmd-i): the agents that are
 // installed (Pi, Claude Code, Codex, Antigravity, omp, Devin: knownAgents; until it answers, its last
 // answer, else every one), then Terminal. A new tab with the chat (mod chat, props {chat,
-// cwd, provider}), or a shell, in the current space (←→ to choose another). Keys:
-// p / c / x / a / o / d / t pick (the launcher has no text field, so letters are always picks),
+// cwd, provider}), or a shell, in the current space (←→ to cycle, / to search).
+// Outside search, p / c / x / a / o / d / t pick,
 // 1–7 the rows as numbered on screen, ↑↓ move, Enter opens the selected one (the last
 // choice, kept in <appHome>/data/herdr-chat/launcher.json), Esc closes. The dialog
 // fits its rows. Its commands: `new-chat.pick:<id>` (a row on screen), `new-chat.enter`.
@@ -25,7 +25,7 @@
 //   `new-chat.update:<button>` (restart, later, update, notes, output); `new-chat.focus` gives it the keys.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { appHome, closeOverlay, exec, focused, hc, knownAgents, nextCommand, notify, openOverlay, panes, props, readTextFile, run, setShared, shared, spaces, terminals, theme } from "herdr";
 import * as fs from "fs/promises";
 import { randomBytes, randomUUID } from "crypto";
@@ -59,6 +59,9 @@ const CHOICES = [
 const PREFS = () => `${appHome()}/data/herdr-chat/launcher.json`;
 // knownAgents' last answer (agent id → installed), so a launcher opens with the right rows.
 const INSTALLED_CACHE = "new-chat.installed";
+const SPACE_KEYS = ["up", "down", "enter", "escape"];
+const SPACE_ROWS = 6;
+const spaceName = (s) => s.name || "Untitled";
 
 const currentSpace = (all, f) => all.find((s) => s.active) ?? all.find((s) => s.id === f?.space);
 const failTitle = (c) => (c?.isTerminal ? "New terminal" : "New chat");
@@ -375,11 +378,12 @@ export default class NewChat extends View {
     const cached = shared(INSTALLED_CACHE);
     this.installed = cached && typeof cached === "object" && !Array.isArray(cached) ? cached : null; // agent id → installed (knownAgents), null until known
     this.handle = cx.focus_handle();
+    const focusLauncher = () => { if (!this.done && !this.search) this.handle.focus(); };
     cx.spawn(async (cx) => {
       try {
         this.last = JSON.parse((await readTextFile(backendPath(PREFS()))) ?? "{}").last ?? null;
       } catch {}
-      this.handle.focus();
+      focusLauncher();
       cx.notify();
     });
     cx.spawn(async (cx) => {
@@ -391,11 +395,11 @@ export default class NewChat extends View {
       } catch {}
       cx.notify();
     });
-    cx.timer.after(120, () => this.handle.focus());
+    cx.timer.after(120, focusLauncher);
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "focus") this.handle.focus();
+        if (c === "focus") (this.search?.input ?? this.handle).focus();
         else if (c.startsWith("pick:")) this.open(this.visible().findIndex((x) => x.id === c.slice(5)), cx);
         else if (c === "enter") this.open(this.selected(this.visible()), cx);
         cx.notify();
@@ -418,6 +422,42 @@ export default class NewChat extends View {
     return 0;
   }
 
+  searchSpaces(cx) {
+    if (this.done || this.destinations.length < 2) return;
+    // Input handles these before on_key_down. Bind here even if no chat has opened yet.
+    cx.bind_keys(SPACE_KEYS.map((keystroke) => ({ keystroke, action: `newchat_${keystroke}`, context: "NewChatSpace > Input" })));
+    const input = InputState.new({ placeholder: "Search spaces…" });
+    const items = this.destinations;
+    const search = this.search = { input, items, sel: items.findIndex((s) => s.id === this.destination), scroll: 0 };
+    input.on("change", (_e, cx) => {
+      const query = input.value().trim().toLowerCase();
+      search.items = items.filter((s) => spaceName(s).toLowerCase().includes(query));
+      search.sel = search.scroll = 0;
+      cx.notify();
+    });
+    input.focus();
+    cx.notify();
+  }
+
+  finishSearch(space, cx) {
+    if (space) this.destination = space.id;
+    this.search = null;
+    this.handle.focus();
+    cx.notify();
+  }
+
+  searchKey(k, cx) {
+    const m = this.search;
+    if (k === "escape") return this.finishSearch(null, cx);
+    const n = m.items.length;
+    if (!n) return;
+    if (k === "enter") return this.finishSearch(m.items[m.sel], cx);
+    if (k === "up" || k === "down") {
+      m.sel = (m.sel + (k === "up" ? -1 : 1) + n) % n;
+      cx.notify();
+    }
+  }
+
   cycleSpace(step, cx) {
     const all = this.destinations;
     if (this.done || all.length < 2) return;
@@ -428,7 +468,7 @@ export default class NewChat extends View {
 
   open(i, cx) {
     const list = this.visible();
-    if (this.done || i < 0 || i >= list.length) return;
+    if (this.done || this.search || i < 0 || i >= list.length) return;
     this.done = true;
     const choice = list[i];
     const overlay = props()?.overlay;
@@ -445,6 +485,8 @@ export default class NewChat extends View {
 
   key(e, cx) {
     const k = e.keystroke;
+    if (this.search) return this.searchKey(k, cx);
+    if (k === "/") return this.searchSpaces(cx);
     const list = this.visible();
     const letter = list.findIndex((c) => c.letter === k);
     if (letter >= 0) this.open(letter, cx);
@@ -458,6 +500,33 @@ export default class NewChat extends View {
     else if (k === "enter") this.open(this.selected(list), cx);
     else if (k === "escape") { const o = props()?.overlay; if (o) closeOverlay(o); }
     cx.notify();
+  }
+
+  spacePicker(t) {
+    const m = this.search;
+    const n = m.items.length;
+    const start = Math.max(0, Math.min(m.sel - Math.floor(SPACE_ROWS / 2), n - SPACE_ROWS));
+    const rows = m.items.slice(start, start + SPACE_ROWS);
+    let field = div().id("space-input").key_context("NewChatSpace");
+    for (const k of SPACE_KEYS) field = field.on_action(`newchat_${k}`, (_e, cx) => this.searchKey(k, cx));
+    return v_flex().id("space-picker").gap(2).on_scroll_wheel((e, cx) => {
+      cx.stop_propagation();
+      m.scroll += e.delta.y;
+      const steps = Math.trunc(m.scroll / 28);
+      if (!steps || !n) return;
+      m.scroll -= steps * 28;
+      m.sel = Math.max(0, Math.min(n - 1, m.sel - steps));
+      cx.notify();
+    })
+      .child(field.child(Input.new(m.input).h(30).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5)))
+      .children(rows.map((s, i) => h_flex().id(`space-${s.id}`).h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+        .when(start + i === m.sel, (e) => e.bg(t.selected))
+        .hover((e) => e.bg(t.hover)).on_click((_e, cx) => this.finishSearch(s, cx))
+        .child(div().flex_none().text_color(t.dim).text_size(11).child(String(this.destinations.indexOf(s) + 1)))
+        .child(div().min_w(0).truncate().text_size(12.5).child(spaceName(s)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(s.machine || s.folder || ""))))
+      .when(!n, (e) => e.child(div().px(8).py(6).text_size(12).text_color(t.dim).child("No matching spaces")))
+      .child(div().px(8).pt(6).text_size(10.5).text_color(t.dim).child(n ? `${m.sel + 1}/${n} · ↑↓ Enter to select · Esc cancel` : "Esc cancel"));
   }
 
   render() {
@@ -474,16 +543,18 @@ export default class NewChat extends View {
     const nums = list.map((_c, i) => String(i + 1)).join("/");
     const letters = list.map((c) => c.letter.toUpperCase()).join(" ");
     const index = this.destinations.findIndex((s) => s.id === this.destination);
-    const arrow = (key, step) => badge(key).id(step < 0 ? "space-prev" : "space-next").flex_none().px(8).py(3)
-      .text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.cycleSpace(step, cx));
-    return v_flex().id("launcher").w_full().min_h(0).p(8).gap(2).bg(t.popover).text_color(t.foreground)
-      .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .child(div().px(8).pt(4).pb(6).text_size(11.5).text_color(t.dim).child("New chat"))
-      .when(index >= 0, (e) => e.child(h_flex().h(30).px(8).gap(6).items_center().text_size(12)
+    const launcher = v_flex().id("launcher").w_full().min_h(0).p(8).gap(2).bg(t.popover).text_color(t.foreground)
+      .track_focus(this.handle)
+      .child(div().px(8).pt(4).pb(6).text_size(11.5).text_color(t.dim).child(this.search ? "Choose space" : "New chat"));
+    if (this.search) return launcher.child(this.spacePicker(t));
+    return launcher.on_key_down((e, cx) => this.key(e, cx))
+      .when(index >= 0, (e) => e.child(h_flex().id("space-selector").h(30).px(8).gap(6).items_center().text_size(12)
+        .rounded(6).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.searchSpaces(cx))
         .child(div().flex_none().text_color(t.dim).child("Space"))
-        .child(div().flex_1().min_w(0).truncate().child(this.destinations[index].name || "Untitled"))
+        .child(div().flex_1().min_w(0).truncate().child(spaceName(this.destinations[index])))
         .child(div().flex_none().text_color(t.dim).child(`${index + 1}/${this.destinations.length}`))
-        .child(arrow("←", -1)).child(arrow("→", 1))))
+        .child(badge("← →")).child(badge("/").text_color(t.foreground))
+        .child(svg("mods/chat/icons/chevron-down.svg").size(14).flex_none().text_color(t.foreground))))
       .children(list.map((c, i) => h_flex().id(`choice-${c.id}`).h(36).px(10).gap(10).items_center().rounded(8).cursor_pointer()
         .when(i === sel, (e) => e.bg(t.selected))
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.open(i, cx))

@@ -26,7 +26,7 @@ for (const [os, wsl, app, backend] of [
       export const run = (cmd, args) => calls.push([cmd, args]);`,
     "fs/promises": "export const writes = [], mkdir = async () => {}, writeFile = async path => writes.push(path);",
     "gpui-kit": "export class View {}; export const div = null, image = null, svg = null;",
-    "gpui-base": "export const h_flex = null, v_flex = null;",
+    "gpui-base": "export const h_flex = null, v_flex = null, Input = null, InputState = null;",
     websocket: "export const WebSocket = null;",
     "./menu-base.js": "export default class Menu {}",
   };
