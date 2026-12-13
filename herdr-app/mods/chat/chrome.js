@@ -6,7 +6,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
-import { MOD, alpha, count, icon, money, providerIcon, resetTime, spans, spansText, unwrapHc } from "./util.js";
+import { MOD, alpha, baseName, count, icon, money, providerIcon, resetTime, spans, spansText, unwrapHc } from "./util.js";
 import { withKey } from "./shortcuts.js";
 import { planProgress, planSteps } from "./cards.js";
 
@@ -329,13 +329,13 @@ export function branchChip(v, t, { width }) {
     .child(div().min_w(0).truncate().child(name));
 }
 
-// A new chat: the agent's name and the folder it runs in.
 export function emptyState(v, t) {
-  const s = v.store.state;
-  const cwd = (s.cwd || v.cwd || "").replace(v.homeDir, "~");
-  return v_flex().items_center().gap(6).pb(20)
-    .child(h_flex().gap(10).items_center().text_color(t.foreground)
-      .child(providerIcon(v.providerId(), 26))
-      .child(div().text_size(28).font_semibold().child(v.providerName())))
-    .child(div().text_size(12.5).text_color(t.dim).child(cwd));
+  const project = baseName((v.store.state.cwd || v.cwd || "").replace(/[\\/]+$/, ""));
+  // Allow about 19 em for the question and a short folder name.
+  const size = Math.max(13, Math.min(28, v.colW() / 19));
+  return h_flex().justify_center().text_size(size).text_color(t.foreground)
+    .child(div().flex_none().child(project ? "What should we work on in" : "What should we work on?"))
+    .when(Boolean(project), (row) => row
+      .child(div().min_w(0).ml(size / 4).truncate().font_medium().child(project))
+      .child(div().flex_none().child("?")));
 }

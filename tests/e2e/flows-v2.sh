@@ -3,7 +3,7 @@
 # section of the spec (v2-<section>-<what>.png).
 
 if want v2; then
-  step "v2 §6 empty state: Pi, the folder (no suggestion chips); startup notices"
+  step "v2 §6 empty state: project question (no suggestion chips); startup notices"
   CHAT=$(open_chat v2 mod-v2)
   ready
   expect '[ "$(d "d[\"empty\"]")" = true ]' "a new chat shows the empty state" 5
