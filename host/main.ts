@@ -54,7 +54,7 @@ function defaultStateDir(): string {
 
 async function serve(a: Args, extra: { hint?: string; warning?: string | null } = {}): Promise<void> {
   const chatId = a.flags.get("chat")?.[0] ?? die("serve needs --chat");
-  if (!/^[\w.-]+$/.test(chatId)) die("--chat must be [A-Za-z0-9_.-]");
+  if (!/^[\w.-]+$/.test(chatId) || chatId === "." || chatId === "..") die("invalid --chat ID");
   const cwd = resolve(a.flags.get("cwd")?.[0] ?? process.cwd());
   const stateDir = resolve(a.flags.get("state-dir")?.[0] ?? defaultStateDir());
   const sessionArg = a.flags.get("session")?.[0];
