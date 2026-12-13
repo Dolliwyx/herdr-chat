@@ -1,5 +1,6 @@
 import { appHome, hc, readTextFile, terminals } from "herdr";
 import { openLink } from "./transport.js";
+import { PLATFORM, backendPath } from "./platform.js";
 import { DEFAULT_PROVIDER, MOD, message } from "./util.js";
 
 export const stateDir = () => `${appHome()}/data/herdr-chat`;
@@ -7,7 +8,7 @@ export const registryPath = (chat) => `${stateDir()}/chats/${chat}.json`;
 
 async function readJson(path) {
   try {
-    return JSON.parse((await readTextFile(path)) ?? "{}") ?? {};
+    return JSON.parse((await readTextFile(backendPath(path))) ?? "{}") ?? {};
   } catch {
     return {};
   }
@@ -40,7 +41,7 @@ export async function readConfig() {
 
 export async function readRegistry(chat) {
   try {
-    const text = await readTextFile(registryPath(chat));
+    const text = await readTextFile(backendPath(registryPath(chat)));
     return text ? JSON.parse(text) : null;
   } catch {
     return null;
@@ -98,7 +99,7 @@ export class NotTaken extends Error {}
 export class Connection {
   // opts: {chat, cwd, attachOnly (never start a host), place: () => ({space, tab}) | null (a host starts only once the chat's tab is known), session, hostEnv, handOver ({pid, model, thinking} | null), onRecord(rec, cx), onChange(cx), log}
   constructor(opts) {
-    this.o = opts;
+    this.o = { ...opts, cwd: backendPath(opts.cwd) };
     this.status = "connecting"; // connecting | starting | connected | reconnecting | stopped | failed
     this.error = null;
     this.link = null;
@@ -281,7 +282,13 @@ export class Connection {
     }
     const env = { ...agent.env, ...(this.o.hostEnv ?? {}) };
     if (cfg.node) env.HERDR_CHAT_NODE = cfg.node;
-    const session = this.o.session ?? entry?.sessionFile ?? null;
+    const home = backendPath(appHome());
+    if (PLATFORM.wsl) {
+      env.HERDR_CHAT_WSL = "1";
+      env.HERDR_APP_HOME = home;
+      if (cfg.hc) env.HERDR_CHAT_HC = cfg.hc;
+    }
+    const session = backendPath(this.o.session ?? entry?.sessionFile ?? null);
     const args = [
       // No --name: the registry and the herdr-chat.chat label identify it, and
       // Herdr's toasts then show the title the host sets (OSC 0). No herdr.*
@@ -290,7 +297,7 @@ export class Connection {
       // keepHostHidden). --keep: the core keeps it, as adoption would.
       "run", "--bg", "--json", "--keep", "--no-parent", "--cwd", this.o.cwd,
       "--label", `herdr-chat.chat=${this.o.chat}`, "--label", "herdr-chat.role=host",
-      "--", ...hostArgv(cfg, host, Object.entries(env).map(([k, v]) => `${k}=${v}`)), "serve", "--chat", this.o.chat, "--cwd", this.o.cwd, "--state-dir", stateDir(), "--app-home", appHome(), "--provider", provider,
+      "--", ...hostArgv(cfg, host, Object.entries(env).map(([k, v]) => `${k}=${v}`)), "serve", "--chat", this.o.chat, "--cwd", this.o.cwd, "--state-dir", backendPath(stateDir()), "--app-home", home, "--provider", provider,
       ...(session ? ["--session", session] : []),
       // A Pi TUI this chat takes over: the host waits for its pid, then uses its model and
       // thinking (only while that pid lives: a later restart of the chat ignores them).

@@ -14,7 +14,7 @@
 import Menu from "./menu-base.js";
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, closeOverlay, nextCommand, openOverlay, props, readTextFile, run, terminals, theme } from "herdr";
+import { appHome, closeOverlay, nextCommand, openOverlay, props, readTextFile, run, settings, terminals, theme } from "herdr";
 import * as fs from "fs/promises";
 import os from "os";
 
@@ -25,8 +25,14 @@ function chatOf(p) {
   return chat && t.state === "live" ? { chat, address: t.address, provider: t.labels["herdr-chat.provider"] ?? null } : null;
 }
 
-// Windows (as new-chat's WIN).
-const WIN = ["windows", "win32"].includes(os.platform());
+// Herdr's app and fs/promises stay on Windows; exec, readTextFile and hc use the local core.
+const wsl = !!settings().wsl;
+function backendPath(path) {
+  if (!wsl || !/^[A-Za-z]:[\\/]/.test(path)) return path;
+  // shortcut: Ubuntu's default drive mounts; use wslpath if custom automount roots are supported.
+  return "/mnt/" + path[0].toLowerCase() + path.slice(2).replace(/\\/g, "/");
+}
+const WIN = !wsl && ["windows", "win32"].includes(os.platform());
 const word = (s) => (typeof s === "string" ? s : s?.state ?? null);
 // Herdr's names for the agents (its status reports Claude Code as claude-code, Antigravity as antigravity, omp as omp
 // or oh-my-pi, Devin as devin) → ours.
@@ -71,7 +77,7 @@ export function tuiOf(p) {
 // With <appHome>/data/herdr-chat/debug/enabled (the E2E): the menu's terminal and why it isn't offered.
 async function dumpDebug(p) {
   const dir = `${appHome()}/data/herdr-chat/debug`;
-  if ((await readTextFile(`${dir}/enabled`)) === null) return;
+  if ((await readTextFile(backendPath(`${dir}/enabled`))) === null) return;
   const t = terminals().find((x) => x.address === p?.target?.terminal) ?? null;
   await fs.writeFile(`${dir}/chat-menu.json`, JSON.stringify({ props: p, terminal: t, cantContinue: t && cantContinue(t) }, null, 1));
 }

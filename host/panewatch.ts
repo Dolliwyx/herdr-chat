@@ -13,7 +13,7 @@
 // sweepOrphans covers that one).
 
 import { execFile } from "node:child_process";
-import { IS_WIN } from "./platform.ts";
+import { IS_WIN, WSL_APP } from "./platform.ts";
 import { spawnResolved } from "./process.ts";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createConnection } from "node:net";
@@ -47,11 +47,11 @@ export function where(doc: Doc, chat: string, terminal: string): Where {
 
 function appDoCli(command: string, args: object, timeoutMs: number): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
-    execFile(process.env.HERDR_APP_BIN || "herdr-app", ["do", command, JSON.stringify(args)], { timeout: timeoutMs + 2000 }, (err, stdout) => {
+    execFile(process.env.HERDR_APP_BIN || (WSL_APP ? "herdr-app.exe" : "herdr-app"), ["do", command, JSON.stringify(args)], { timeout: timeoutMs + 2000 }, (err, stdout) => {
       let r: Record<string, unknown> | null = null;
       try { r = JSON.parse(String(stdout).trim() || "{}"); } catch {}
       if (r?.error) return reject(new Error(`${command}: ${String(r.error)}`));
-      if (err && !r) return reject(err);
+      if (err) return reject(err);
       resolve(r ?? {});
     });
   });
@@ -60,7 +60,7 @@ function appDoCli(command: string, args: object, timeoutMs: number): Promise<Rec
 // One command to the app (`herdr-app do`, over its socket): its reply, or throws.
 export function appDo(appHome: string, command: string, args: object, timeoutMs = 3000): Promise<Record<string, unknown>> {
   // Windows: the app's socket is an AF_UNIX one, which Node can't open there; its CLI can.
-  if (IS_WIN) return appDoCli(command, args, timeoutMs);
+  if (IS_WIN || WSL_APP) return appDoCli(command, args, timeoutMs);
   return new Promise((resolve, reject) => {
     const sock = createConnection(join(appHome, "herdr-app.sock"));
     let buf = "";

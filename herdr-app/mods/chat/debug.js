@@ -8,6 +8,7 @@
 import * as fs from "fs/promises";
 import { readTextFile } from "herdr";
 import { stateDir } from "./connection.js";
+import { backendPath } from "./platform.js";
 
 export class Debug {
   // onEnabled(): once, when the dump turns out to be enabled (to start traces).
@@ -18,8 +19,9 @@ export class Debug {
     this.snapshot = snapshot;
     this.writes = 0;
     cx.spawn(async () => {
-      this.on = (await readTextFile(`${stateDir()}/debug/enabled`)) !== null;
-      this.fps = (await readTextFile(`${stateDir()}/debug/fps`)) !== null; // the FPS HUD (gpui-fps) over the chat
+      const dir = backendPath(stateDir());
+      this.on = (await readTextFile(`${dir}/debug/enabled`)) !== null;
+      this.fps = (await readTextFile(`${dir}/debug/fps`)) !== null; // the FPS HUD (gpui-fps) over the chat
       if (this.on) onEnabled?.();
       this.dirty = true;
     });

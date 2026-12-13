@@ -3,10 +3,19 @@
 // desktop, and Ctrl+C and the other Ctrl editing keys are a text field's.
 
 import os from "os";
+import { settings } from "herdr";
 import { firstKeystroke } from "./chord.js";
 
 // The app's runtime says "macos" (not Node's "darwin").
 const mac = os.platform() === "macos";
+
+// Herdr's app and fs/promises stay on Windows; exec, readTextFile and hc use the local core.
+const wsl = !!settings().wsl;
+export function backendPath(path) {
+  if (!wsl || !/^[A-Za-z]:[\\/]/.test(path)) return path;
+  // shortcut: Ubuntu's default drive mounts; use wslpath if custom automount roots are supported.
+  return "/mnt/" + path[0].toLowerCase() + path.slice(2).replace(/\\/g, "/");
+}
 
 // GPUI's text fields' Ctrl editing keys off macOS (gpui-kit crates/base/src/input/base/state.rs).
 // On macOS the defaults use none of the fields' ⌘ keys, and a chord you bind there wins, as it always has.
@@ -18,7 +27,8 @@ const fieldKeys = new Set(mac ? [] : FIELD_KEYS);
 export const PLATFORM = {
   mac,
   /** Windows: no sh, /bin/pwd or kill for exec. The runtime's name for it: "windows" as its "macos", or Node's "win32". */
-  win: ["windows", "win32"].includes(os.platform()),
+  win: !wsl && ["windows", "win32"].includes(os.platform()),
+  wsl,
   /** The chords that differ from keys.default.json here (shortcuts.js merges them over it); null on macOS. */
   keyOverrides: mac ? null : "keys.default.linux.json",
   /** Submits the editor dialog, where Enter is a new line. */

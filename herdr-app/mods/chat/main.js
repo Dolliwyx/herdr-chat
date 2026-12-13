@@ -41,6 +41,7 @@ import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
 import { space } from "./space.js";
 import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
 import { openFile } from "./files.js";
+import { backendPath } from "./platform.js";
 import { linkTarget } from "./links.js";
 import { Composer } from "./composer.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
@@ -85,7 +86,7 @@ export default class HerdrChat extends View {
     this.sub = p.peek || p.subagent || null;
     this.peekMode = Boolean(p.peek);
     this.provider = p.provider ?? null; // an id of PROVIDERS; null: the registry's, else DEFAULT_PROVIDER
-    this.cwd = p.cwd || null;
+    this.cwd = backendPath(p.cwd) || null;
     this.store = new Store();
     this.timeline = new Timeline("herdr-chat-timeline", uiScale);
     this.expanded = new Set();
@@ -112,7 +113,7 @@ export default class HerdrChat extends View {
     this.svgSizes = new Map(); // image path → {w, h} | null (loading)
     this.thumbsSeen = null; // debug only: image path → [[ms, w, h]…], the boxes its thumbnail was drawn at
     this.widthPt = 0; // the chat's width as reported (window pt); `width` is in layout px
-    this.homeDir = home();
+    this.homeDir = backendPath(home());
     this.prefs = loadPrefs();
     this.place = null; // {pane, tab, space}: this chat's own pane, from the layout document (place.js)
     this.placeFrom = null; // "doc" | "guess" (no document to read)
@@ -142,7 +143,7 @@ export default class HerdrChat extends View {
     });
     this.conn = new Connection({
       chat: this.chat,
-      cwd: this.cwd ?? home(),
+      cwd: this.cwd ?? this.homeDir,
       session: p.session ?? null,
       provider: this.provider,
       hostEnv: p.hostEnv ?? null,
@@ -155,7 +156,7 @@ export default class HerdrChat extends View {
       onChange: (cx) => { this.debug.mark(); cx.notify(); },
       log: (m) => this.log(m),
     });
-    if (!this.cwd) this.cwd = p.cwd ?? null;
+    if (!this.cwd) this.cwd = backendPath(p.cwd) ?? null;
     this.updater = new Updater({ sub: Boolean(this.sub), log: (m) => this.log(m) }); // a host older than the install (update.js)
     cx.spawn(async (cx) => { await this.updater.load(); this.debug.mark(); cx.notify(); });
     this.conn.start(cx);
@@ -1019,7 +1020,8 @@ export default class HerdrChat extends View {
 
   drop(paths, cx) {
     let text = this.composer.value;
-    for (const p of paths) {
+    for (const path of paths) {
+      const p = backendPath(path);
       if (IMAGE.test(p)) {
         this.attachImage(this.composer.addChip(p, { pending: true }), cx);
         continue;

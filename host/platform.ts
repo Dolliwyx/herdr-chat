@@ -4,3 +4,5 @@
 export const OS = (process.env.HERDR_CHAT_PLATFORM || process.platform) as NodeJS.Platform;
 export const IS_MAC = OS === "darwin";
 export const IS_WIN = OS === "win32";
+// Linux processes and paths, but the window and clipboard belong to Windows.
+export const WSL_APP = OS === "linux" && process.env.HERDR_CHAT_WSL === "1";

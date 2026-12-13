@@ -26,7 +26,15 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, closeOverlay, hc, home, notify, openOverlay, props, readTextFile, run, setShared, shared, terminals, theme } from "herdr";
+import { appHome, closeOverlay, hc, home, notify, openOverlay, props, readTextFile, run, settings, setShared, shared, terminals, theme } from "herdr";
+
+// Herdr's app and fs/promises stay on Windows; exec, readTextFile and hc use the local core.
+export const wsl = !!settings().wsl;
+export function backendPath(path) {
+  if (!wsl || !/^[A-Za-z]:[\\/]/.test(path)) return path;
+  // shortcut: Ubuntu's default drive mounts; use wslpath if custom automount roots are supported.
+  return "/mnt/" + path[0].toLowerCase() + path.slice(2).replace(/\\/g, "/");
+}
 
 const REPO = "ChmaraX/herdr-chat";
 const RESTART_ALL = "herdr-chat.update.restart"; // a build every chat restarts on (mods/chat/update.js has the same key)
@@ -38,9 +46,9 @@ const DAY = 24 * 3600 * 1000;
 const VERSION = /^\d+\.\d+\.\d+$/; // the only release tags offered (it goes on a command line)
 
 async function readJson(path) {
-  try { return JSON.parse((await readTextFile(path)) ?? "{}") ?? {}; } catch { return {}; }
+  try { return JSON.parse((await readTextFile(backendPath(path))) ?? "{}") ?? {}; } catch { return {}; }
 }
-const config = () => readJson(`${appHome()}/mods/chat/config.json`);
+export const config = () => readJson(`${appHome()}/mods/chat/config.json`);
 const stateDir = () => `${appHome()}/data/herdr-chat`;
 /** The person's update settings: data/herdr-chat/settings.json "updates". {check: false} turns the lookup off; feed: another URL (a mirror, the tests). */
 async function prefs() {

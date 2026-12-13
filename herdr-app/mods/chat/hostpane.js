@@ -20,7 +20,8 @@ const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 async function rpc(method, params, at = null) {
   const req = JSON.stringify({ jsonrpc: "2.0", id: 2, method, params });
   const wait = at ? `perl -MTime::HiRes=time,sleep -e '$d = $ARGV[0] - time; sleep($d) if $d > 0' ${(at / 1000).toFixed(3)}; ` : "";
-  const r = PLATFORM.win ? await winRpc(req, at) : await exec("/bin/sh", ["-c", `{ printf '%s\\n' ${q(HELLO)}; ${wait}printf '%s\\n' ${q(req)}; } | hc connect`]);
+  const hc = PLATFORM.wsl ? (await readConfig()).hc || "hc" : "hc";
+  const r = PLATFORM.win ? await winRpc(req, at) : await exec("/bin/sh", ["-c", `{ printf '%s\\n' ${q(HELLO)}; ${wait}printf '%s\\n' ${q(req)}; } | ${q(hc)} connect`]);
   if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `hc connect: exit ${r.code}`);
   const res = r.stdout.trim().split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((x) => x?.id === 2);
   if (!res) throw new Error(`${method}: no answer`);

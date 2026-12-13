@@ -4,6 +4,7 @@ import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, settings } from "herdr";
 import { randomBytes, randomUUID } from "crypto";
+import { backendPath } from "./platform.js";
 
 export const MOD = "chat"; // the folder: mods/chat (also the pane title)
 export const icon = (name, size = 14) => svg(`mods/${MOD}/icons/${name}.svg`).size(size).flex_none();
@@ -208,7 +209,7 @@ export function hexId(n) {
 
 // A path under the app home, relative to it (what image() takes), else null.
 export function homeRel(p, appHomeDir) {
-  const rel = p ? under(p, appHomeDir) : null;
+  const rel = p ? under(backendPath(p), backendPath(appHomeDir)) : null;
   return rel ? rel : null;
 }
 

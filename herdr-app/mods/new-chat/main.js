@@ -30,7 +30,7 @@ import { appHome, closeOverlay, exec, focused, hc, knownAgents, nextCommand, not
 import * as fs from "fs/promises";
 import { randomBytes, randomUUID } from "crypto";
 import os from "os";
-import { UpdateQuestion, checkHosts, checkRelease, checkRunning } from "./update.js";
+import { backendPath, config, wsl, UpdateQuestion, checkHosts, checkRelease, checkRunning } from "./update.js";
 
 // `n` random hex digits (chat's util.js has the same: mods can't import each other). Buffer.toString("hex") comes back empty in the app's runtime on Windows (Herdr 0.1.18):
 // randomUUID there, else Math.random (ids, not secrets).
@@ -77,17 +77,21 @@ async function openTerminal() {
   await rememberLast("terminal");
 }
 
-/** A chat with `provider` in a new tab, in the focused terminal's folder (else the space's). */
 async function openChat(provider) {
   const f = focused();
-  const space = spaces().find((s) => s.id === f?.space);
+  const all = spaces();
+  const space = all.find((s) => s.active) ?? all.find((s) => s.id === f?.space);
   // Another machine's (`hc machine`) focused terminal or space: its folder is there, a chat's host would run here.
   // A focused layout block or window terminal (pane null) isn't the space's; Herdr's own mods tell it the same way.
-  const [what, machine] = f?.pane === null ? ["This terminal", machineOf(f.terminal)] : ["This space", space?.machine ?? null];
-  if (machine) throw new Error(`${what} is on ${machine}: chats run on this computer only.`);
-  const cwd = f?.cwd || space?.folder || null;
+  const terminalMachine = f?.pane === null && machineOf(f.terminal);
+  const machine = terminalMachine || space?.machine;
+  if (machine) throw new Error(`${terminalMachine ? "This terminal" : "This space"} is on ${machine}: chats run on this computer only.`);
+  // Match T3's project folder, even when the selected pane is a mod with no cwd.
+  const tabs = new Set(space?.tabs.map((tab) => tab.id));
+  const live = panes().find((p) => p.cwd && tabs.has(p.tab));
+  const cwd = backendPath((f?.space === space?.id && f?.cwd) || live?.cwd || space?.folder || null);
   const chat = `c-${hexId(8)}`;
-  run("tab.new", { name: provider, mod: "chat", props: { chat, provider, ...(cwd ? { cwd } : {}) } });
+  run("tab.new", { ...(space ? { space: space.id } : {}), name: provider, mod: "chat", props: { chat, provider, ...(cwd ? { cwd } : {}) } });
   await rememberLast(provider);
 }
 
@@ -99,8 +103,8 @@ function toast(n) {
   const dir = `${appHome()}/data/herdr-chat/debug`;
   const line = JSON.stringify({ title: n.title, body: n.body, level: n.level }) + "\n";
   toastLog = toastLog.then(async () => {
-    if ((await readTextFile(`${dir}/enabled`)) === null) return;
-    await fs.writeFile(`${dir}/new-chat-toasts.jsonl`, ((await readTextFile(`${dir}/new-chat-toasts.jsonl`)) ?? "") + line);
+    if ((await readTextFile(backendPath(`${dir}/enabled`))) === null) return;
+    await fs.writeFile(`${dir}/new-chat-toasts.jsonl`, ((await readTextFile(backendPath(`${dir}/new-chat-toasts.jsonl`))) ?? "") + line);
   }).catch(() => {});
 }
 
@@ -154,8 +158,7 @@ export function machineOf(address) {
 }
 
 async function chatConfig() {
-  let cfg = {};
-  try { cfg = JSON.parse((await readTextFile(`${appHome()}/mods/chat/config.json`)) ?? "{}"); } catch {}
+  const cfg = await config();
   if (!cfg.host) throw new Error("mods/chat/config.json names no host (install again)");
   return cfg;
 }
@@ -174,7 +177,7 @@ async function tuiSession(cfg, agent, info, cwd, label) {
 }
 
 // Windows (no sh, /usr/bin/env or kill there): as chat's platform.js PLATFORM.win (mods can't import each other).
-const WIN = ["windows", "win32"].includes(os.platform());
+const WIN = !wsl && ["windows", "win32"].includes(os.platform());
 
 /**
  * The argv that runs the host entry `entry` (or the sub-agent's, beside it) with `env` (NAME=value) first: a .mjs entry
@@ -182,8 +185,13 @@ const WIN = ["windows", "win32"].includes(os.platform());
  * entry through /usr/bin/env. As chat's connection.js hostArgv.
  */
 const hostArgv = (cfg, entry, env = []) => /\.mjs$/.test(entry) ? [cfg.node || "node", entry, ...env] : ["/usr/bin/env", ...env, entry];
+const hostEnv = (cfg) => [
+  ...(cfg.node ? [`HERDR_CHAT_NODE=${cfg.node}`] : []),
+  ...(wsl ? ["HERDR_CHAT_WSL=1", `HERDR_APP_HOME=${backendPath(appHome())}`] : []),
+  ...(wsl && cfg.hc ? [`HERDR_CHAT_HC=${cfg.hc}`] : []),
+];
 const host = (cfg, args) => {
-  const [cmd, ...rest] = hostArgv(cfg, cfg.host, cfg.node ? [`HERDR_CHAT_NODE=${cfg.node}`] : []);
+  const [cmd, ...rest] = hostArgv(cfg, cfg.host, hostEnv(cfg));
   return exec(cmd, [...rest, ...args]);
 };
 
@@ -210,14 +218,14 @@ export async function continueAsChat(addr, cx) {
   const g = await hc(["get", t.address, "--json"]);
   if (g.code !== 0) throw new Error(`hc get ${t.address}: ${g.stderr.trim()}`);
   const info = JSON.parse(g.stdout);
-  const cwd = info.foreground?.cwd || t.cwd || "/";
+  const cwd = backendPath(info.foreground?.cwd || t.cwd || "/");
   const cfg = await chatConfig();
   const found = await tuiSession(cfg, agent, info, cwd, t.labels?.["herdr-chat.session"] ?? null);
   if (!t.parent) return continueInPlace(t, agent, cfg, cwd, found, cx);
   // The sub-agent entry beside the host's (herdr-chat-subagent, or its .mjs), as hostArgv runs it.
   const sub = cfg.host.replace(/herdr-chat-host(\.mjs)?$/, "herdr-chat-subagent$1");
   if (sub === cfg.host) throw new Error(`mods/chat/config.json's host (${cfg.host}) has no herdr-chat-subagent beside it (install again)`);
-  const launcher = /\.mjs$/.test(sub) ? hostArgv(cfg, sub) : [sub]; // the sh entry runs as it is: hc gives it no env to set
+  const launcher = wsl || /\.mjs$/.test(sub) ? hostArgv(cfg, sub, wsl ? hostEnv(cfg) : []) : [sub];
   const kill = await hc(["kill", t.address]);
   if (kill.code !== 0) throw new Error(`hc kill ${t.address}: ${kill.stderr.trim()}`);
   // Its name is free once the old terminal has ended.
@@ -366,16 +374,16 @@ export default class NewChat extends View {
     this.handle = cx.focus_handle();
     cx.spawn(async (cx) => {
       try {
-        this.last = JSON.parse((await readTextFile(PREFS())) ?? "{}").last ?? null;
+        this.last = JSON.parse((await readTextFile(backendPath(PREFS()))) ?? "{}").last ?? null;
       } catch {}
       this.handle.focus();
       cx.notify();
     });
     cx.spawn(async (cx) => {
       try {
-        const known = await knownAgents();
+        const known = wsl ? await config() : await knownAgents();
         this.installed = Object.fromEntries(CHOICES.filter((c) => !c.isTerminal)
-          .map((c) => [c.id, known.find((a) => HERDR_AGENTS[a.key] === c.id)?.installed !== false]));
+          .map((c) => [c.id, wsl ? Boolean(known[c.id]) : known.find((a) => HERDR_AGENTS[a.key] === c.id)?.installed !== false]));
         setShared(INSTALLED_CACHE, this.installed);
       } catch {}
       cx.notify();

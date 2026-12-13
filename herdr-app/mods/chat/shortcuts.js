@@ -10,7 +10,7 @@
 
 import { appHome, readTextFile } from "herdr";
 import { MOD } from "./util.js";
-import { PLATFORM } from "./platform.js";
+import { PLATFORM, backendPath } from "./platform.js";
 import { keyLabel } from "./chord.js";
 
 // action → what it does (menus, tooltips, KEYS.md)
@@ -54,7 +54,7 @@ function chords(v) {
 
 async function readJson(path) {
   try {
-    const text = await readTextFile(path);
+    const text = await readTextFile(backendPath(path));
     return text ? JSON.parse(text) : {};
   } catch (e) {
     errors.push(`${path}: ${e?.message ?? e}`);

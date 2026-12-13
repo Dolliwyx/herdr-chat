@@ -33,7 +33,7 @@ import { appHome, closeOverlay, nextCommand, props, readTextFile, theme } from "
 import { stateDir } from "./connection.js";
 import { Debug } from "./debug.js";
 import { baseName, homeRel, uiScale } from "./util.js";
-import { PLATFORM } from "./platform.js";
+import { PLATFORM, backendPath } from "./platform.js";
 
 const MIN = 0.1;
 const MAX = 8;
@@ -48,7 +48,7 @@ const UNDER_MS = 2000; // the previous bucket stays under a new one this long
 export class Viewer {
   constructor(v, cx) {
     this.path = v.path; // relative to the app's home
-    this.abs = `${appHome().replace(/\/$/, "")}/${v.path}`;
+    this.abs = `${backendPath(appHome()).replace(/\/$/, "")}/${v.path}`;
     this.svg = /\.svg$/i.test(v.path);
     // A raster's size comes with its item or chip (protocol.md v3.7); without one (an older host) it's a
     // guess, since the mod can't read raster files (no fs.read grant). An SVG's is read below.

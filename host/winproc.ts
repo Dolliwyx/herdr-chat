@@ -4,6 +4,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { WSL_APP } from "./platform.ts";
 
 /** A process from Win32_Process: its command line is one string, as Windows keeps it. */
 export type WinProc = { pid: number; ppid: number; name: string; path: string; cmdline: string; start: number | null };
@@ -90,7 +91,10 @@ export function winClipboardImage(path: string): Promise<boolean> {
     + "$i = [Windows.Forms.Clipboard]::GetImage(); "
     + "if ($i) { $i.Save($env:HERDR_CHAT_IMAGE, [Drawing.Imaging.ImageFormat]::Png); 'saved' }";
   return new Promise((resolve) => {
-    execFile("powershell.exe", ["-STA", ...PS, script], { encoding: "utf8", timeout: 15_000, windowsHide: true, env: { ...process.env, HERDR_CHAT_IMAGE: path } }, (err, stdout) =>
+    execFile("powershell.exe", ["-STA", ...PS, script], { encoding: "utf8", timeout: 15_000, windowsHide: true, env: {
+      ...process.env, HERDR_CHAT_IMAGE: path,
+      ...(WSL_APP ? { WSLENV: [process.env.WSLENV, "HERDR_CHAT_IMAGE/p"].filter(Boolean).join(":") } : {}),
+    } }, (err, stdout) =>
       resolve(!err && stdout.includes("saved")));
   });
 }

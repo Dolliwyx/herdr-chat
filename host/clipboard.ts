@@ -5,7 +5,7 @@ import { join, extname } from "node:path";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { imageSize } from "./imagesize.ts";
-import { IS_MAC, IS_WIN, OS } from "./platform.ts";
+import { IS_MAC, IS_WIN, OS, WSL_APP } from "./platform.ts";
 import { winClipboardImage, winShrinkImage } from "./winproc.ts";
 
 /**
@@ -13,8 +13,8 @@ import { winClipboardImage, winShrinkImage } from "./winproc.ts";
  * Throws with a user-facing message when the clipboard can't be read at all (Linux: no display, no tool).
  */
 export function clipboardImage(path: string): Promise<string | null> {
-  if (OS === "linux") return linuxClipboardImage(path);
-  if (IS_WIN) return winClipboardImage(path).then((ok) => (ok && existsSync(path) && statSync(path).size > 0 ? path : null));
+  if (OS === "linux" && !WSL_APP) return linuxClipboardImage(path);
+  if (IS_WIN || WSL_APP) return winClipboardImage(path).then((ok) => (ok && existsSync(path) && statSync(path).size > 0 ? path : null));
   if (!IS_MAC) return Promise.resolve(null);
   const script = [
     "set png to (the clipboard as «class PNGf»)",
