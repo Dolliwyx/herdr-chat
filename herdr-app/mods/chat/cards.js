@@ -6,14 +6,14 @@
 // `c` is the render context from main.js: theme `t`, `mono`, sets/maps of
 // UI state (`expanded`, `full`), the column width `colW`, and the actions
 // (toggle, more, copy, copied, enlarge, svgSize, openFile, openLink, editResend,
-// hover, setHover, svgHover, setSvgHover, groupOpen, modelName, now), and
+// hover, setHover, svgHover, setSvgHover, modelName, now), and
 // traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen).
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
 import { blocks, copyButton, diffView, outputTail, prose, textDiff } from "./rich.js";
-import { cardLive, defaultOpen, groupCards, groupSummary } from "./rows.js";
+import { cardLive, groupCards, groupSummary } from "./rows.js";
 import { SPACE } from "./space.js";
 
 const secsSince = (ts, c) => Math.max(0, Math.floor((c.now - ts) / 1000));
@@ -346,18 +346,17 @@ function toolBody(it, d, c) {
   return box.children(parts.map((x) => (padded.has(x) ? x : div().px(10).child(x))));
 }
 
-// A work group: one summary row; open, its cards (6 px apart). The running
-// group shows its live card; a finished one is closed unless it failed.
+// A work group: the summary carries status; a click reveals the cards.
 function group(r, c) {
   const t = c.t;
   const s = groupSummary(r.items);
-  const open = c.groupOpen(r.id) ?? defaultOpen(r);
-  const members = groupCards(r, open, c.children);
+  const open = c.expanded.has(r.id);
+  const members = groupCards(r, open);
   const head = h_flex().id(`grp-${r.id}`).h(30).px(6).gap(7).items_center().rounded(8).cursor_pointer()
     .text_size(12.5).text_color(t.muted).hover((x) => x.bg(t.hover).text_color(t.foreground))
     .on_click((_e, cx) => c.toggle(r.id, cx))
     .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim))
-    .child(div().flex_none().max_w_full().truncate().child(s.text))
+    .child(div().min_w(0).truncate().child(s.text))
     .when(s.ms != null && s.ms >= 1000 && !s.running, (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration(s.ms))))
     .child(statusIcon(s.failed ? "error" : s.declined ? "declined" : s.running ? "running" : "done", t, 12));
   // Opening and closing animate the cards' height (main.js `groupAnim`):

@@ -126,6 +126,13 @@ phase() { d 'd["phase"]'; }
 items_of() { d "[i['kind'] for i in d['items']]"; }
 count_kind() { d "len([i for i in d['items'] if i['kind']=='$1'])"; }
 cmd() { do_ "chat.$1"; }
+open_last_tool() {
+  local tool group
+  tool=$(d "[i['id'] for i in d['items'] if i['kind']=='tool'][-1]")
+  group=$(d "next((r['id'] for r in d['rows'] if '$tool' in r.get('items', []) and not r['open']), '')")
+  [ -z "$group" ] || cmd "toggle:$group"
+  cmd "toggle:$tool"
+}
 # Connected, the agent idle, its host's pane hidden in the chat's tab, the composer focused.
 ready() {
   expect connected "connected" 25

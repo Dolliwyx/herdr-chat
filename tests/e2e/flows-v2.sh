@@ -198,6 +198,7 @@ EOF
   keys esc
   if until_ '! overlay_open chat' 3; then ok "Esc closes the viewer"; else note "Esc didn't land (the window isn't drawn?): closed by command"; do_ overlay.close; fi
   cmd click:latest
+  for g in $(d "' '.join(r['id'] for r in d['rows'] if r['kind']=='group' and not r['open'])"); do cmd "toggle:$g"; done
   for x in $(d "' '.join(i['id'] for i in d['items'] if i['kind']=='tool')"); do cmd "toggle:$x"; done
   sleep 0.4; shot v2-3-tool-cards 0.4
 

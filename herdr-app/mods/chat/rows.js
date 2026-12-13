@@ -1,6 +1,6 @@
 // Timeline items → the rows the timeline draws (visual-v2.md §5, §6):
 // - consecutive tool and thinking items of one response fold into a work
-//   group (`g-<first id>`); a lone one stays a row of its own;
+//   group (`g-<first id>`); agent cards and lone thoughts stay standalone;
 // - assistant messages that only carried tool calls (no text) are hidden,
 //   and so are info notifies (the toast says it);
 // - the last assistant row of a finished run carries the run's footer
@@ -28,26 +28,19 @@ export function childrenOf(items) {
   return kids;
 }
 
-// A work group's open state when the person hasn't chosen: open while it
-// failed or was declined (the cards say what), else closed.
-export function defaultOpen(r) {
-  return r.items.some((x) => x.status === "error" || x.status === "declined");
-}
-
 const atWork = (it) => (it.kind === "thinking" ? Boolean(it.streaming) : it.kind === "tool" && (it.status === "running" || it.status === "pending"));
 
 // The steps at work in `it`: the deepest among the steps its run produced,
-// else `it` itself while it works. A closed group shows each card that has one
-// and a folded agent card shows them on its live rows, so a streaming thinking
-// always has its seconds on screen, however deep it nests.
+// else `it` itself while it works. A folded agent card shows these live rows
+// so nested thinking always has its seconds on screen.
 export function liveSteps(it, children) {
   const below = (children.get(it.id) ?? []).flatMap((k) => liveSteps(k, children));
   return below.length ? below : atWork(it) ? [it] : [];
 }
 
-// The cards a work group shows: all of them while open; closed, the ones at work.
-export function groupCards(r, open, children) {
-  return open ? r.items : r.items.filter((x) => liveSteps(x, children).length);
+// Keep the thinking timer visible even when the tools are folded.
+export function groupCards(r, open) {
+  return open ? r.items : r.items.filter((x) => x.kind === "thinking" && x.streaming);
 }
 
 // What a folded agent card shows under its head: the steps at work inside it;
@@ -68,7 +61,7 @@ export function buildRows(items, state) {
   const notified = new Set();
   const flush = () => {
     if (!group) return;
-    if (group.length === 1) rows.push({ id: group[0].id, kind: "item", item: group[0] });
+    if (group.length === 1 && group[0].kind === "thinking") rows.push({ id: group[0].id, kind: "item", item: group[0] });
     else rows.push({ id: `g-${group[0].id}`, kind: "group", items: group });
     group = null;
   };
@@ -101,7 +94,7 @@ export function buildRows(items, state) {
     }
     if (it.kind === "assistant") (run ??= { assistants: [] }).assistants.push(it);
     if (!visible(it)) continue;
-    if (WORK.has(it.kind)) {
+    if (WORK.has(it.kind) && it.detail?.type !== "agent") {
       (group ??= []).push(it);
       continue;
     }
@@ -134,42 +127,52 @@ function footerOf(list) {
   return { model, ms: any ? ms : null, output: out, input: inp, cache, cost };
 }
 
-const VERB = {
-  bash: ["Ran", "command"], read: ["read", "file"], edit: ["edited", "file"], write: ["wrote", "file"],
-  search: ["searched", "time"], web: ["made", "web lookup"], agent: ["ran", "agent"], generic: ["called", "tool"],
+// In display order. Count calls, not distinct paths: two reads can cover different ranges.
+const SUMMARY = {
+  bash: ["ran a command", "ran commands"], read: ["read a file", "read files"],
+  edit: ["edited a file", "edited files"], write: ["wrote a file", "wrote files"],
+  search: ["searched"], find: ["found a file", "found files"], ls: ["listed a directory", "listed directories"],
+  TaskCreate: ["created a task", "created tasks"], TaskUpdate: ["updated a task", "updated tasks"],
+  TaskList: ["listed tasks"], TaskGet: ["viewed a task", "viewed tasks"], TaskOutput: ["checked task output"],
+  TaskStop: ["stopped a task", "stopped tasks"], TaskExecute: ["dispatched tasks"],
+  get_subagent_result: ["checked a subagent", "checked subagents"], steer_subagent: ["messaged a subagent", "messaged subagents"],
+  codemode: ["ran Code Mode"], web_enable: ["enabled web tools"], web_search: ["searched the web"],
+  source_check: ["checked sources"], fetch_content: ["fetched web content"], get_search_content: ["retrieved web content"],
+  Skill: ["loaded a skill", "loaded skills"], generic: ["called a tool", "called tools"],
 };
 
-// A work group's summary: "Ran 3 commands · read 2 files · edited 1 file", its
-// span of time, and its worst status.
+function summaryKind(it) {
+  const d = it.detail;
+  if (d?.type === "web") return d.tool === "fetch" ? "fetch_content" : "web_search";
+  if (d?.server) return "generic";
+  const name = d?.tool ?? it.name;
+  if (name === "fffind" || name === "glob") return "find";
+  if (name === "grep" || name === "ffgrep") return "search";
+  if (Object.hasOwn(SUMMARY, name)) return name;
+  return Object.hasOwn(SUMMARY, d?.type) ? d.type : "generic";
+}
+
 export function groupSummary(items) {
   const n = {};
-  const paths = { edit: new Set(), write: new Set(), read: new Set() };
-  let thinking = 0, failed = false, declined = false, running = false, start = Infinity, end = 0;
+  let failed = false, declined = false, running = false, start = Infinity, end = 0;
   for (const it of items) {
     start = Math.min(start, it.ts ?? Infinity);
     end = Math.max(end, (it.ts ?? 0) + (it.durationMs ?? 0));
     if (it.kind === "thinking") {
-      thinking++;
       if (it.streaming) running = true;
       continue;
     }
-    const type = it.detail?.type ?? "generic";
-    const k = VERB[type] ? type : "generic";
-    if (paths[k] && it.detail?.path) paths[k].add(it.detail.path);
+    const k = summaryKind(it);
     n[k] = (n[k] ?? 0) + 1;
     if (it.status === "error") failed = true;
     if (it.status === "declined") declined = true;
     if (it.status === "running" || it.status === "pending") running = true;
   }
   const parts = [];
-  for (const k of Object.keys(VERB)) {
-    if (!n[k]) continue;
-    const c = paths[k]?.size || n[k];
-    const [verb, noun] = VERB[k];
-    parts.push(`${verb} ${c} ${noun}${c === 1 ? "" : "s"}`);
+  for (const [k, [one, many = one]] of Object.entries(SUMMARY)) {
+    if (n[k]) parts.push(n[k] === 1 ? one : many);
   }
-  if (!parts.length && thinking) parts.push("Thought");
-  let text = parts.join(" · ");
+  let text = parts.join(", ") || "Thought";
   text = text.charAt(0).toUpperCase() + text.slice(1);
   return { text, failed, declined, running, ms: end > start && start !== Infinity ? end - start : null };
 }

@@ -37,7 +37,7 @@ import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHos
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan, toolOutput } from "./cards.js";
-import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
+import { buildRows, cardLive, groupCards } from "./rows.js";
 import { space } from "./space.js";
 import { answerPages, answerRows } from "./rich.js";
 import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
@@ -103,7 +103,6 @@ export default class HerdrChat extends View {
     this.editorAcked = null;
     this.hover = null; // the message under the pointer (its action row shows)
     this.copiedAt = new Map(); // copy button id → when (✓ for 1.5 s)
-    this.groups = new Map(); // work group id → open (the person's choice)
     this.groupAnims = new Map(); // work group id → {target, step, h} while it slides
     this.groupH = new Map(); // work group id → its cards' natural height (layout px)
     this.codeViews = new Map(); // "<item>:<block>" → {entity, props, block}: finished code blocks (codeview.js)
@@ -1512,13 +1511,9 @@ export default class HerdrChat extends View {
   }
 
   toggle(id, cx) {
-    if (id.startsWith("g-")) {
-      const r = buildRows(this.store.items, this.store.state).find((x) => x.id === id);
-      const now = this.groups.get(id) ?? (r ? defaultOpen(r) : false);
-      this.groups.set(id, !now);
-      this.animateGroup(id, now ? "close" : "open", cx);
-    } else if (this.expanded.has(id)) this.expanded.delete(id);
-    else this.expanded.add(id);
+    const closing = this.expanded.delete(id);
+    if (!closing) this.expanded.add(id);
+    if (id.startsWith("g-")) this.animateGroup(id, closing ? "close" : "open", cx);
     if (id.startsWith("code:")) this.setCodeProps(id.slice(5), null, cx);
     else this.syncOutputs(cx);
     this.debug.mark();
@@ -2124,8 +2119,8 @@ export default class HerdrChat extends View {
     // Built here too, not taken from the last render: a window that isn't drawn (locked screen) doesn't render.
     const rows = buildRows(this.store.items, s);
     const group = (r) => {
-      const open = this.groups.get(r.id) ?? defaultOpen(r);
-      return { items: r.items.map((x) => x.id), open, cards: groupCards(r, open, rows.children).map((x) => x.id) };
+      const open = this.expanded.has(r.id);
+      return { items: r.items.map((x) => x.id), open, cards: groupCards(r, open).map((x) => x.id) };
     };
     return {
       chat: this.chat, cwd: this.cwd, props: props(), renders: this.renders ?? 0,
@@ -2287,7 +2282,7 @@ export default class HerdrChat extends View {
       enlarge: (p, size, cx) => this.enlarge(p, size, cx), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
       openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (url, cx) => this.openLink(url, cx), editResend: (it, cx) => this.editResend(it, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
-      setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
+      setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
       modelName: (m) => this.modelName(m), showCost: this.costShown(),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),

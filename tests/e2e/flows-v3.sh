@@ -364,8 +364,7 @@ if want v3 || want claude; then
   [ "$(plan_markers)" = "Plan created · 3 steps" ] && ok "one marker row: $(plan_markers)" || fail "markers: $(plan_markers)"
   shot strip-claude-collapsed 0.5
   plan_open_shot strip-claude-open
-  G=$(d "[r['id'] for r in d['rows'] if r['kind']=='group'][-1]" 2>/dev/null || true)
-  [ -z "$G" ] || cmd "toggle:$G"
+  [ "$(d "any(r['id']=='$AG' for r in d['rows'])")" = true ] || fail "agent hidden in a tool group"
   cmd "toggle:kids:$AG"
   sleep 0.4; shot v3-5-claude-agent 0.4
 
@@ -565,17 +564,13 @@ if want v3 || want codex; then
   ROWS=$(d "len([r for r in d['rows'] if r['kind']=='item' and r['id'] in [i['id'] for i in d['items'] if i.get('parent')]])")
   [ "$NESTED" -ge 1 ] && [ "$ROWS" = 0 ] && ok "$NESTED nested items, none a row of its own" || fail "nested $NESTED rows $ROWS"
   [ -z "$AG" ] || cmd "toggle:kids:$AG"
-  G=$(d "[r['id'] for r in d['rows'] if r['kind']=='group'][-1]" 2>/dev/null || true)
-  [ -z "$G" ] || cmd "toggle:$G"
   sleep 0.4; shot v3-5-codex-agent 0.4
 
   step "codex: a thinking counts its seconds in one place at any depth: its row, or the live row of the folded card it's in"
   # A streaming thinking at depth $1 (0: top level, 1: a subagent's, 2: a nested subagent's): its id.
   thinking_at() { d "(lambda pa: next((i['id'] for i in d['items'] if i['kind']=='thinking' and i.get('streaming') and $1 == (0 if not i.get('parent') else 1 if not pa.get(i['parent']) else 2)), ''))({i['id']: i.get('parent') for i in d['items']})"; }
   parent_of() { d "next(i.get('parent') or '' for i in d['items'] if i['id']=='$1')"; }
-  group_of() { d "next((r['id'] for r in d['rows'] if r['kind']=='group' and '$1' in r['items']), '')"; }
-  # The open state of group $1 and of agent card $2, as "<true|false> <true|false>".
-  opened() { d "str(next(r['open'] for r in d['rows'] if r['id']=='$1')).lower() + ' ' + str('kids:$2' in d['expanded']).lower()"; }
+  card_open() { d "'kids:$1' in d['expanded']"; }
   # The activity line: "<text> <· Ns, or - for no timer>".
   line() { d "(lambda a: a['text'] + ' ' + ('-' if a.get('since') is None else 'Ns'))(d['activity'] or {'text': 'none'})"; }
   # Where item $1 is drawn, from the dump's rows: "row" (a row, or a card its group shows), "open card <parent>"
@@ -607,22 +602,18 @@ PY
   counts_once row "top level: its row is on screen; the activity line says Working, no timer"
   shot v3-6-codex-thinking 0.2
   until_ 'T=$(thinking_at 1); [ -n "$T" ]' 15 || fail "no subagent thinking streamed"
-  P=$(parent_of "$T"); G=$(group_of "$P")
-  [ -n "$G" ] || fail "the subagent's card isn't in a work group"
-  counts_once "live row of $P" "a subagent's thinking, its card folded in a closed group: the card's live row counts, the line says Working"
+  P=$(parent_of "$T")
+  [ "$(d "any(r['id']=='$P' for r in d['rows'])")" = true ] || fail "agent hidden in a tool group"
+  counts_once "live row of $P" "the folded agent card counts, the line says Working"
   shot v3-6-codex-thinking-folded-agent 0.2
-  cmd "toggle:$G"; cmd "toggle:kids:$P"
-  until_ '[ "$(opened $G $P)" = "true true" ]' 3 || fail "the group and the card didn't open: $(opened $G $P)"
-  counts_once "open card $P" "the group and the card opened: its row in the card counts, the line says Working"
-  cmd "toggle:$G"
-  until_ '[ "$(opened $G $P)" = "false true" ]' 3 || fail "the group didn't close: $(opened $G $P)"
-  counts_once "open card $P" "the group closed, the card left open: the group still shows the card, its row counts"
-  shot v3-6-codex-thinking-open-card-closed-group 0.2
+  cmd "toggle:kids:$P"
+  counts_once "open card $P" "the open agent card counts, the line says Working"
+  shot v3-6-codex-thinking-open-card 0.2
   cmd "toggle:kids:$P"
   until_ 'T=$(thinking_at 2); [ -n "$T" ]' 20 || fail "no nested subagent thinking streamed"
   P2=$(parent_of "$T")
   cmd "toggle:kids:$P2"
-  until_ '[ "$(opened $G $P)" = "false false" ] && [ "$(opened $G $P2)" = "false true" ]' 3 || fail "the outer card didn't fold, or the inner one open: $(opened $G $P), $(opened $G $P2)"
+  until_ '[ "$(card_open $P)" = false ] && [ "$(card_open $P2)" = true ]' 3 || fail "the outer card didn't fold, or the inner one open"
   counts_once "live row of $P" "a nested subagent's thinking, its card open in a folded card: the outer card's live row counts"
   shot v3-6-codex-thinking-nested 0.2
   cmd "toggle:kids:$P2"
@@ -714,7 +705,7 @@ tools = [i for i in d["items"] if i["kind"] == "tool" and i["detail"]["type"] ==
 ans = [i for i in d["items"] if i["kind"] == "assistant" and i["text"].strip()]
 sys.exit(0 if tools and tools[-1]["status"] == "done" and "live-ok.txt" in tools[-1]["output"] and ans else 1)
 PY
-  cmd "toggle:$(d "[i['id'] for i in d['items'] if i['kind']=='tool'][-1]")"
+  open_last_tool
   shot live-claude-3-answered 0.6
 fi
 
@@ -744,6 +735,6 @@ tools = [i for i in d["items"] if i["kind"] == "tool" and i["detail"]["type"] in
 ans = [i for i in d["items"] if i["kind"] == "assistant" and i["text"].strip()]
 sys.exit(0 if tools and tools[-1]["status"] == "done" and "live-ok.txt" in (tools[-1].get("output") or "") and ans else 1)
 PY
-  cmd "toggle:$(d "[i['id'] for i in d['items'] if i['kind']=='tool'][-1]")"
+  open_last_tool
   shot live-codex-3-answered 0.6
 fi

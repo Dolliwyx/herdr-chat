@@ -641,8 +641,7 @@ tools = [i for i in d["items"] if i["kind"] == "tool" and i["detail"]["type"] ==
 ans = [i for i in d["items"] if i["kind"] == "assistant" and i["text"].strip()]
 sys.exit(0 if tools and "hello from herdr-chat" in tools[-1]["output"] and tools[-1]["status"] == "done" and ans else 1)
 EOF
-  BASH_ID=$(d "[i['id'] for i in d['items'] if i['kind']=='tool'][-1]")
-  cmd "toggle:$BASH_ID"
+  open_last_tool
   shot live-2-answered 0.6
   [ "$(d 'd["usage"]["percent"]')" != null ] && ok "context % known ($(d 'd["usage"]["percent"]'))" || note "no context %"
 fi

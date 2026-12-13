@@ -92,16 +92,12 @@ keyed, ANSI-to-theme, compact, and never in the way.
 
 ## 6. More that makes it feel right
 
-- **Work groups** (Orca `work-runs`, T3 `TimelineWorkGroupRows`, and the user's own pi-declutter):
-  - consecutive tool cards and thinking inside one assistant response fold into one row, e.g. `Ran 3 commands · read 2 files · edited 1 file · 14s`, with the status icon of the worst result;
-  - click to expand the cards;
-  - the group that is running stays open and shows the live card;
-  - a finished group collapses unless it failed.
+- **Work groups:** Even a single tool starts collapsed. Summarize consecutive calls in fx-style order, e.g. `Ran a command, read files ✓`, without a leading dot. Show status on the summary; running, failed and declined tools stay folded until clicked. Agent cards stand alone.
 - **Thinking:**
   - while it streams, a shimmering "Thinking…" (native `.loop("opacity")`) with elapsed seconds;
   - once done, "Thought for 6s", collapsed and expandable, with the text in dim italic.
 - **A live activity line** at the bottom of the timeline while working: `● Running bash · 8s`, `● Waiting for you`, `● Compacting…`. Use the spinner and native animation, no timers.
-  - While a thinking streams, the line says `● Working` and one place counts its seconds: its row, or, inside a folded agent card, the card's live row (`Thinking… 8s`). A folded card shows the steps at work inside it, at any depth, and a closed group shows each card that has one.
+  - While a thinking streams, the line says `● Working` and one place counts its seconds: its row, or, inside a folded agent card, the card's live row (`Thinking… 8s`). A folded agent card shows the steps at work inside it, at any depth.
 - **Empty state** for a new chat: "Pi" and the cwd, with the composer centered vertically.
 - **Clickable file paths** in tool cards (read/edit/write) open the file in an editor:
   - herdr-nvim when installed (look for `mods/herdr-nvim` and its CLI, the way gitview's `nvim.js` does);
