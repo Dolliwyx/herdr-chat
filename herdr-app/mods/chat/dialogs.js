@@ -111,10 +111,14 @@ export class DialogCard {
     // own options.
     const [head, ...rest] = String(d.title ?? "").split("\n");
     const more = rest.join("\n").trim();
+    const label = div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground);
+    const title = d.method === "select"
+      ? label.id(`dlg-title-${d.id}`).max_h(120).overflow_y_scroll()
+      : label.truncate();
     return v_flex().gap(8).p(12).rounded(10).border_1().border_color(t.blocked).bg(t.popover)
       .child(h_flex().gap(8).items_center()
         .child(icon("alert", 13).text_color(t.blocked))
-        .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).truncate().child(head))
+        .child(title.child(head))
         .when(pending > 1, (e) => e.child(div().text_size(11).text_color(t.dim).child(`${pending - 1} more waiting`)))
         .when(left != null, (e) => e.child(div().text_size(11).text_color(t.dim).child(`answers itself in ${left}s`)))
         .child(div().id("dlg-cancel").cursor_pointer().text_size(11).text_color(t.dim).hover((s) => s.text_color(t.foreground))
