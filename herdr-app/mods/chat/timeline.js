@@ -20,6 +20,7 @@ import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 
 const OVERSCAN = 400;
+const CACHE_AHEAD = 240; // warm retained blocks just beyond the rows we draw
 const EST = { user: 80, assistant: 120, thinking: 34, tool: 44, notice: 32, custom: 56, group: 40, footer: 32, activity: 38 };
 
 export class Timeline {
@@ -95,53 +96,60 @@ export class Timeline {
     return i < 0 ? null : this.top + offs[i] - was.offs[before.get(items[i].id)];
   }
 
-  // items: the rows (rows.js); row(r): its element; onNearTop(): page older
-  // items; thumb: the scrollbar's color (drawn at the pane's edge while scrolled up).
-  view(items, row, { onNearTop, thumb } = {}) {
-    if (this.laid?.items !== items || this.heightsChanged) {
+  // Also used before render to prepare retained views. Only view() commits the
+  // scroll position and prepend anchor, which describe the last drawn rows.
+  layout(items) {
+    if (this.layoutCache?.items !== items || this.heightsChanged) {
       const offs = new Array(items.length);
       let total = 0;
       for (let i = 0; i < items.length; i++) {
         offs[i] = total;
         total += this.h(items[i]);
       }
-      this.total = total;
-      this.laid = { items, offs };
+      this.layoutCache = { items, offs, total };
       this.heightsChanged = false;
     }
-    const { offs } = this.laid;
-    const total = this.total;
-    if (this.anchor) {
-      const top = this.sticky ? null : this.anchored(items, offs);
-      if (top != null) this.top = top;
-      this.anchor = null;
-    }
-    const rows = [];
-    let place;
-    if (this.sticky || total <= this.viewH) {
-      let used = 0;
-      let i = items.length - 1;
-      while (i >= 0 && used < this.viewH + OVERSCAN) used += this.h(items[i--]);
-      for (let k = i + 1; k < items.length; k++) rows.push(k);
-      this.top = Math.max(0, total - this.viewH);
-      place = (e) => (total <= this.viewH ? e.top(0) : e.bottom(0));
+    const { offs, total } = this.layoutCache;
+    const viewH = this.viewH;
+    const bottom = this.sticky || total <= viewH;
+    const anchor = !bottom && this.anchor ? this.anchored(items, offs) : null;
+    const top = bottom ? Math.max(0, total - viewH) : Math.max(0, Math.min(anchor ?? this.top, total - viewH));
+    let start = 0, end = items.length;
+    if (bottom) {
+      start = end;
+      while (start > 0 && total - (offs[start] ?? total) < viewH + OVERSCAN) start--;
     } else {
-      this.top = Math.max(0, Math.min(this.top, total - this.viewH));
       // First row whose bottom reaches the overscan, even deep in history.
-      let i = 0, end = items.length;
-      while (i < end) {
-        const mid = Math.floor((i + end) / 2);
-        if ((offs[mid + 1] ?? total) < this.top - OVERSCAN) i = mid + 1;
-        else end = mid;
+      let hi = end;
+      while (start < hi) {
+        const mid = Math.floor((start + hi) / 2);
+        if ((offs[mid + 1] ?? total) < top - OVERSCAN) start = mid + 1;
+        else hi = mid;
       }
-      const first = i < items.length ? offs[i] : 0;
-      while (i < items.length && offs[i] < this.top + this.viewH + OVERSCAN) rows.push(i++);
-      place = (e) => e.top(first - this.top);
+      end = start;
+      while (end < items.length && offs[end] < top + viewH + OVERSCAN) end++;
     }
-    this.offsets = new Map(rows.map((i) => [items[i].id, offs[i]]));
-    this.shown = rows.map((i) => items[i].id);
-    if (this.top < 300 && onNearTop && !this.sticky) onNearTop();
-    else if (this.sticky && total < this.viewH && onNearTop) onNearTop();
+    let from = start, to = end;
+    while (from > 0 && offs[from] >= top - OVERSCAN - CACHE_AHEAD) from--;
+    while (to < items.length && offs[to] < top + viewH + OVERSCAN + CACHE_AHEAD) to++;
+    return { offs, total, viewH, top, start, end, from, to };
+  }
+
+  // items: the rows (rows.js); row(r): its element; onNearTop(): page older
+  // items; thumb: the scrollbar's color (drawn at the pane's edge while scrolled up).
+  view(items, row, { onNearTop, onRange, onScroll, onStickyChange, thumb } = {}) {
+    const range = this.layout(items);
+    const { offs, total, viewH, top, start, end } = range;
+    this.laid = this.layoutCache;
+    this.total = total;
+    this.top = top;
+    this.anchor = null;
+    const place = (e) => total <= viewH ? e.top(0) : this.sticky ? e.bottom(0) : e.top((offs[start] ?? 0) - top);
+    const rows = items.slice(start, end);
+    this.offsets = new Map(rows.map((r, i) => [r.id, offs[start + i]]));
+    this.shown = rows.map((r) => r.id);
+    onRange?.(range);
+    if (this.sticky ? total < viewH : top < Math.max(300, viewH)) onNearTop?.();
     const measured = (it) => div().id(`row-${it.id}`).w_full()
       .child(row(it)).on_size_change((s, cx) => {
       const h = s.height / this.scale();
@@ -180,12 +188,16 @@ export class Timeline {
       .on_scroll_wheel((e, cx) => {
         const before = [this.top, this.sticky];
         this.scrollBy(e.delta.y / this.scale()); // window pt: the content follows the finger
-        if (before[0] !== this.top || before[1] !== this.sticky) cx.notify();
+        if (before[1] !== this.sticky) onStickyChange();
+        if (before[0] !== this.top || before[1] !== this.sticky) {
+          onScroll?.(cx);
+          cx.notify();
+        }
       })
-      .child(place(v_flex().absolute().left(0).right(0)).children(rows.map((i) => measured(items[i]))))
-      .when(!this.sticky && total > this.viewH && Boolean(thumb), (e) => {
-        const h = Math.max(28, (this.viewH * this.viewH) / total);
-        const y = ((this.viewH - h) * this.top) / Math.max(1, total - this.viewH);
+      .child(place(v_flex().absolute().left(0).right(0)).children(rows.map(measured)))
+      .when(!this.sticky && total > viewH && Boolean(thumb), (e) => {
+        const h = Math.max(28, (viewH * viewH) / total);
+        const y = ((viewH - h) * this.top) / Math.max(1, total - viewH);
         return e.child(div().absolute().right(3).top(y).w(5).h(h).rounded(3).bg(thumb));
       });
   }

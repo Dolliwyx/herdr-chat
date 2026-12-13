@@ -155,7 +155,7 @@ PY
       fi
 
       # Into a band near the top of the 200 items (first measures move top as it goes),
-      # then enough steps to cross the history load (top < 300 pages it in) and go on a bit.
+      # then enough steps to cross the history prefetch (one viewport from the top) and go on a bit.
       for _ in $(seq 1 60); do
         t=$(d 'd["top"]')
         if [ "$t" -gt 1300 ]; then cmd "scroll:by:$(( t - 1200 < 3000 ? t - 1200 : 3000 ))"

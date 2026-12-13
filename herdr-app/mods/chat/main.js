@@ -39,7 +39,7 @@ import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan, toolOutput } from "./cards.js";
 import { buildRows, cardLive, groupCards } from "./rows.js";
 import { space } from "./space.js";
-import { answerPages, answerRows } from "./rich.js";
+import { answerRows } from "./rich.js";
 import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
 import { openFile } from "./files.js";
 import { backendPath } from "./platform.js";
@@ -65,6 +65,29 @@ const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 // out. The agent names its providers (two Claude Code logins are two providers, so an
 // account is a tab); the mod names none of them.
 const modelTab = (p) => p.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+// Wheel, hover and row measurements invalidate this view, not the composer.
+class Transcript extends View {
+  init({ owner }) {
+    this.owner = owner;
+  }
+
+  render(cx) {
+    const chat = owners.get(this.owner);
+    if (!chat) return div();
+    return chat.draw("transcriptError", () => {
+      const rows = chat.timelineRows();
+      const t = theme(), c = chat.ctx(t), pad = chat.pad();
+      return chat.timeline.view(rows, (r) => chat.column(row(r, c), pad), {
+        onNearTop: () => chat.fetchOlder(cx),
+        onRange: (range) => chat.queueCode(cx, range),
+        onScroll: (cx) => chat.syncCode(cx),
+        onStickyChange: () => chat.root.notify(),
+        thumb: alpha(t.muted, 0.35),
+      });
+    });
+  }
+}
 
 export default class HerdrChat extends View {
   init(_props, cx) {
@@ -105,11 +128,13 @@ export default class HerdrChat extends View {
     this.copiedAt = new Map(); // copy button id → when (✓ for 1.5 s)
     this.groupAnims = new Map(); // work group id → {target, step, h} while it slides
     this.groupH = new Map(); // work group id → its cards' natural height (layout px)
-    this.codeViews = new Map(); // "<item>:<block>" → {entity, props, block}: finished code blocks (codeview.js)
+    this.codeViews = new Map(); // block key → {entity, props, block}: finished blocks (codeview.js)
     this.outputViews = new Map(); // tool item id → {entity, src}: an open tool card's output (codeview.js OutputView)
     this.codeSel = new Map(); // view key ("<item>:<block>", "out:<tool id>") → its LineSelect (selection.js): the E2E's chat.codesel
     this.uid = `v${++VIEWS}`;
     owners.set(this.uid, this);
+    this.root = cx; // init's AsyncContext belongs to the parent, even in a row action.
+    this.transcriptView = cx.new(Transcript, { owner: this.uid });
     this.svgSizes = new Map(); // image path → {w, h} | null (loading)
     this.thumbsSeen = null; // debug only: image path → [[ms, w, h]…], the boxes its thumbnail was drawn at
     this.widthPt = 0; // the chat's width as reported (window pt); `width` is in layout px
@@ -152,13 +177,16 @@ export default class HerdrChat extends View {
       attachOnly: Boolean(this.sub),
       place: () => this.findPlace(),
       onRecord: (rec, cx) => this.onRecord(rec, cx),
-      onFlush: (cx) => { this.debug.mark(); cx.notify(); },
+      onFlush: (cx) => {
+        if (this.rowsVersion !== this.store.version) this.syncCode(cx);
+        this.refreshChat();
+      },
       onChange: (cx) => { this.debug.mark(); cx.notify(); },
       log: (m) => this.log(m),
     });
     if (!this.cwd) this.cwd = backendPath(p.cwd) ?? null;
     this.updater = new Updater({ sub: Boolean(this.sub), log: (m) => this.log(m) }); // a host older than the install (update.js)
-    cx.spawn(async (cx) => { await this.updater.load(); this.debug.mark(); cx.notify(); });
+    cx.spawn(async () => { await this.updater.load(); this.refreshChat(); });
     this.conn.start(cx);
     this.commands(cx);
     // Data, not animation: where the host pane is, a TUI that finished, a
@@ -181,6 +209,13 @@ export default class HerdrChat extends View {
     if (this.peekMode && p.then === "tab") this.openAsTab(cx);
   }
 
+  // Shared changes affect both retained views. Wheel and hover stay in the transcript.
+  refreshChat() {
+    this.debug.mark();
+    this.root.notify(this.transcriptView);
+    this.root.notify();
+  }
+
   log(m) {
     this.logLines.push(`${new Date().toISOString().slice(11, 23)} ${m}`);
     if (this.logLines.length > 60) this.logLines.shift();
@@ -190,7 +225,7 @@ export default class HerdrChat extends View {
   flash(text, cx) {
     this.flashText = text ? { text, at: Date.now() } : null;
     this.debug.mark();
-    cx?.notify();
+    this.root.notify();
   }
 
   // ---- where this chat lives ---------------------------------------------------
@@ -382,7 +417,6 @@ export default class HerdrChat extends View {
         }
       }
     }
-    if (this.olderWanted && !this.loadingOlder && this.conn.status === "connected") this.fetchOlder(cx);
     // The editor, zoomed over the tab; closed, its pane goes (and the zoom with it): back to the chat.
     if (this.editorTerm) {
       const t = terminals().find((x) => x.address === this.editorTerm.address);
@@ -412,7 +446,7 @@ export default class HerdrChat extends View {
     if (this.flashText && Date.now() - this.flashText.at > 6000) { this.flashText = null; changed = true; }
     if (this.confirmClose && Date.now() - this.confirmClose > 10000) { this.confirmClose = null; changed = true; }
     if (this.store.state.dialog?.timeoutAt) changed = true;
-    if (changed) { this.debug.mark(); cx.notify(); }
+    if (changed) this.refreshChat();
   }
 
   // ---- the host's pane ------------------------------------------------------------
@@ -735,25 +769,76 @@ export default class HerdrChat extends View {
 
   // ---- records ------------------------------------------------------------------
 
-  // Finished code blocks become retained views (codeview.js): made here, in
-  // the record handler (never in render), updated when their props change.
-  syncCode(cx) {
+  // Data batches and wheel events can prepare before render. For a range
+  // changed in render (e.g. after a resize), coalesce a deferred refill.
+  queueCode(cx, range) {
+    if (this.sameCodeRange(this.rows, range) || this.codePending) return;
+    this.codePending = true;
+    cx.spawn(async (cx) => {
+      await cx.sleep(1);
+      this.codePending = false;
+      if (this.syncCode(cx)) { this.debug.mark(); cx.notify(); }
+    });
+  }
+
+  sameCodeRange(rows, { from, to }) {
+    return this.codeRange?.rows === rows && this.codeRange.from === from && this.codeRange.to === to;
+  }
+
+  syncCode(cx, force = false) {
+    const rows = this.timelineRows();
+    const range = this.timeline.layout(rows);
+    if (!force && this.sameCodeRange(rows, range)) return false;
+    const { from, to, start, end } = range;
     const seen = new Set();
-    const items = this.store.items;
-    for (let i = Math.max(0, items.length - 400); i < items.length; i++) {
-      const it = items[i];
-      if (it.kind !== "assistant" || !it.blocks?.length) continue;
-      const blocks = answerPages(it) ?? it.blocks;
-      const last = blocks.length - 1;
-      blocks.forEach((b, k) => {
-        // Markdown: once the stream moved past it. Code: once its fence closed.
-        if (b.type === "markdown" ? it.streaming && k === last : b.type !== "code" || b.open) return;
-        const key = b.key ?? `${it.id}:${k}`;
+    let changed = false;
+    const collect = (it, drawn) => {
+      if (it.kind === "tool" && it.detail?.type === "agent" && this.expanded.has(`kids:${it.id}`)) {
+        for (const k of this.children.get(it.id) ?? []) collect(k, drawn);
+      }
+      if (it.kind !== "assistant" || !it.text) return;
+      const blocks = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text }];
+      for (let k = 0; k < blocks.length; k++) {
+        const b = blocks[k], key = b.key ?? `${it.id}:${k}`;
+        // Earlier answer pages masquerade as streaming rows to suppress their
+        // footer; only the real streaming tail and open code fences stay inline.
+        if (b.type === "markdown" ? it.streaming && k === blocks.length - 1 && it.id !== `part-${key}` : b.type !== "code" || b.open) continue;
         seen.add(key);
-        this.setCodeProps(key, b, cx);
-      });
+        if (this.setCodeProps(key, b, cx) && drawn) changed = true;
+      }
+    };
+    for (let i = from; i < to; i++) if (rows[i].kind === "item") collect(rows[i].item, i >= start && i < end);
+
+    // Keep recent blocks for short reversals, but never reuse stale data after a patch.
+    const spare = !force && this.codeRange?.rows === rows ? 24 : 0;
+    let excess = this.codeViews.size - seen.size - spare;
+    const active = [], selected = [], evict = [];
+    for (const [key, { block }] of this.codeViews) {
+      if (excess <= 0) break;
+      if (seen.has(key)) continue;
+      excess--;
+      const sel = this.codeSel.get(key);
+      const focused = sel && (sel.dragging || sel.focus.is_focused());
+      if (focused || sel?.sel) {
+        // Only Markdown can be split into pages; a code key is always <item>:<index>.
+        const at = key.lastIndexOf(":");
+        const now = this.store.get(key.slice(0, at))?.blocks?.[Number(key.slice(at + 1))];
+        if (now?.type === "code" && !now.open && now.code === block.code) {
+          (focused ? active : selected).push(key);
+          continue;
+        }
+      }
+      evict.push(key);
     }
-    for (const [k, v] of this.codeViews) if (!seen.has(k)) { v.entity.release(); this.codeViews.delete(k); this.codeSel.delete(k); }
+    for (const key of evict.concat(active.concat(selected).slice(8))) this.releaseCode(key);
+    this.codeRange = { rows, from, to };
+    return changed;
+  }
+
+  releaseCode(key) {
+    this.codeViews.get(key).entity.release();
+    this.codeViews.delete(key);
+    this.codeSel.delete(key);
   }
 
   // An open tool card's output is a retained view (codeview.js OutputView), so a
@@ -782,22 +867,31 @@ export default class HerdrChat extends View {
   }
 
   setCodeProps(key, b, cx) {
-    const cur = this.codeViews.get(key);
+    let cur = this.codeViews.get(key);
     const block = b ?? cur?.block;
-    if (!block) return;
-    const props = block.type === "markdown" ? { owner: this.uid, key, markdown: block.text ?? "" }
-      : { owner: this.uid, key, lang: block.lang ?? null, code: block.code ?? "", lines: block.lines ?? null,
-        full: this.expanded.has(`code:${key}`), copied: this.copiedAt.has(`code:${key}`) };
+    if (!block) return false;
+    if (cur && cur.block.type !== block.type) {
+      this.releaseCode(key);
+      cur = null;
+    }
+    const markdown = block.type === "markdown";
+    const full = !markdown && this.expanded.has(`code:${key}`);
+    const copied = !markdown && this.copiedAt.has(`code:${key}`);
+    if (cur?.block === block && (markdown || (cur.props.full === full && cur.props.copied === copied))) return false;
+    const props = markdown ? { owner: this.uid, key, markdown: block.text ?? "" }
+      : { owner: this.uid, key, lang: block.lang ?? null, code: block.code ?? "", lines: block.lines ?? null, full, copied };
     if (!cur) {
-      if (!cx?.new) return;
       this.codeViews.set(key, { entity: cx.new(CodeView, props), props, block });
-      return;
+      return true;
     }
     const p = cur.props;
-    if (p.markdown === props.markdown && p.code === props.code && p.lang === props.lang && p.full === props.full && p.copied === props.copied && (p.lines?.length ?? 0) === (props.lines?.length ?? 0)) return;
-    cur.props = props;
     cur.block = block;
+    if (p.markdown === props.markdown && p.code === props.code && p.lang === props.lang && p.full === props.full && p.copied === props.copied && p.lines === props.lines) return false;
+    const sel = this.codeSel.get(key);
+    if (sel && p.code !== props.code) { sel.sel = null; sel.grab = null; sel.dragging = false; }
+    cur.props = props;
     cur.entity.set_props(props);
+    return true;
   }
 
   // set_theme (protocol v2): the colors the host draws mermaid SVGs with.
@@ -818,8 +912,7 @@ export default class HerdrChat extends View {
       cx.spawn(async (cx) => {
         const note = await this.updater.onWelcome(rec, this.healing?.oldPid);
         if (note) this.flash(note, cx);
-        this.debug.mark();
-        cx.notify();
+        this.refreshChat();
       });
     } else if (rec.t === "snapshot") {
       this.store.snapshot(rec);
@@ -827,7 +920,6 @@ export default class HerdrChat extends View {
       if (!this.cwd) this.cwd = this.store.state.cwd;
       this.full.clear();
       this.afterState(cx);
-      this.syncCode(cx);
       this.syncOutputs(cx);
     } else if (rec.t === "patch") {
       if (!this.store.patch(rec)) {
@@ -836,8 +928,6 @@ export default class HerdrChat extends View {
         return;
       }
       if (rec.state) this.afterState(cx);
-      // A delta that only ends the stream (`streaming: false`) carries no blocks: its last markdown chunk is new to syncCode too.
-      if (rec.upsert?.some((it) => it.kind === "assistant" && (it.blocks || "blocksFrom" in it || "streaming" in it))) this.syncCode(cx);
       if (this.outputViews.size || rec.upsert?.some((it) => this.expanded.has(it.id))) this.syncOutputs(cx);
     } else if (rec.t === "toast") {
       notify({ title: this.providerName(), body: rec.text, level: rec.level === "warning" ? "warning" : rec.level === "error" ? "error" : "info" });
@@ -942,6 +1032,7 @@ export default class HerdrChat extends View {
     }
     this.composer.clear();
     this.timeline.toBottom();
+    cx.notify(this.transcriptView);
     // Connection keeps a startup send until the host welcomes us; clearing here leaves a fresh draft.
     // A failed send's draft goes back to the composer (a rejection after the host answered `pending`
     // comes back as `editorText` instead). A send that timed out or lost the link may have gone through
@@ -1197,7 +1288,7 @@ export default class HerdrChat extends View {
         if (caps?.tui === false) return this.flash(`${this.providerName()} has no terminal UI to continue in`, cx);
         return this.startHandoff("session", "tui", cx);
       case "resume": return toggle("sessions", () => this.openSessionsPicker(cx));
-      case "latest": this.timeline.toBottom(); break;
+      case "latest": this.timeline.toBottom(); cx.notify(this.transcriptView); break;
       case "focusComposer":
         if (this.picker) this.picker = null;
         this.composer.focus();
@@ -1517,7 +1608,10 @@ export default class HerdrChat extends View {
     if (!closing) this.expanded.add(id);
     if (id.startsWith("g-")) this.animateGroup(id, closing ? "close" : "open", cx);
     if (id.startsWith("code:")) this.setCodeProps(id.slice(5), null, cx);
-    else this.syncOutputs(cx);
+    else {
+      this.syncOutputs(cx);
+      if (id.startsWith("kids:")) this.syncCode(cx, true);
+    }
     this.debug.mark();
     cx.notify();
   }
@@ -1533,10 +1627,10 @@ export default class HerdrChat extends View {
         await cx.sleep(20);
         if (this.groupAnims.get(id) !== a) return;
         a.step = 1;
-        cx.notify();
+        cx.notify(this.transcriptView);
       }
       await cx.sleep(240);
-      if (this.groupAnims.get(id) === a) { this.groupAnims.delete(id); cx.notify(); }
+      if (this.groupAnims.get(id) === a) { this.groupAnims.delete(id); cx.notify(this.transcriptView); }
     });
   }
 
@@ -1642,6 +1736,7 @@ export default class HerdrChat extends View {
           if (sz) this.svgSizes.set(p, sz);
         } catch {}
       }
+      cx.notify(this.transcriptView);
       cx.notify();
     });
   }
@@ -1728,7 +1823,7 @@ export default class HerdrChat extends View {
       }
       case "status:toggle-hidden": this.showHidden = !this.showHidden; break;
       case "plan": this.planOpen = !this.planOpen; break;
-      case "latest": this.timeline.toBottom(); break;
+      case "latest": this.timeline.toBottom(); cx.notify(this.transcriptView); break;
       case "send": return this.send(cx);
       case "peek:tab": return this.openAsTab(cx);
       case "peek:close": return this.closePeek();
@@ -1829,8 +1924,7 @@ export default class HerdrChat extends View {
         } catch (e) {
           this.log(`command ${c}: ${message(e)}`);
         }
-        this.debug.mark();
-        cx.notify();
+        this.refreshChat();
       }
     });
   }
@@ -2138,7 +2232,7 @@ export default class HerdrChat extends View {
         ...(it.kind === "tool" ? { name: it.name, title: it.title, images: it.images ?? [] } : {}),
         ...(it.kind === "assistant" ? { len: it.text.length, stopReason: it.stopReason ?? null } : {}),
         ...(it.kind === "notice" ? { level: it.level, text: (it.text ?? "").slice(0, 200), source: it.source ?? null } : {}) })),
-      hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
+      hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder,
       expanded: [...this.expanded], full: [...this.full.keys()],
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
       composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
@@ -2174,7 +2268,7 @@ export default class HerdrChat extends View {
       enlarged: this.enlarged ?? null, svgHover: this.svgHover ?? null, svgSizes: Object.fromEntries(this.svgSizes),
       heightsSeen: this.timeline.heightsSeen?.dump() ?? null, thumbsSeen: this.thumbsSeen?.dump() ?? null,
       blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")) })),
-      renderError: this.renderError ?? null,
+      renderError: this.renderError ?? this.transcriptError ?? null,
       settings: { font_family: settings()?.font_family ?? null, font: settings()?.font ?? null, dark: settings()?.dark ?? null },
     };
   }
@@ -2247,8 +2341,8 @@ export default class HerdrChat extends View {
   }
 
   // The one column everything shares: ≤ 800 px, centered, 24 px padding (12 below 600 px).
-  column(el) {
-    return div().w_full().flex().justify_center().child(el.w_full().max_w(COL_MAX).px(this.pad()));
+  column(el, pad = this.pad()) {
+    return div().w_full().flex().justify_center().child(el.w_full().max_w(COL_MAX).px(pad));
   }
 
   // The widths the chat was laid out at, newest last (the E2E counts a split's reflows).
@@ -2264,7 +2358,8 @@ export default class HerdrChat extends View {
   }
 
   pad() {
-    return this.width && this.width < 600 ? 12 : 24;
+    const width = this.width;
+    return width && width < 600 ? 12 : 24;
   }
 
   colW() {
@@ -2279,7 +2374,7 @@ export default class HerdrChat extends View {
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
       enlarge: (p, size, cx) => this.enlarge(p, size, cx), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
-      openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (url, cx) => this.openLink(url, cx), editResend: (it, cx) => this.editResend(it, cx),
+      openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (url, cx) => this.openLink(url, cx), editResend: (it) => this.editResend(it, this.root),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
@@ -2304,30 +2399,36 @@ export default class HerdrChat extends View {
     // focus change re-renders, so give it back now, not on the next tick.
     const fp = focused()?.pane;
     if (fp && fp === this.hide?.pane && !this.handoff) cx.spawn(async (cx) => { await cx.sleep(1); if (this.redirectFocus(cx)) { this.redirectsFromRender = (this.redirectsFromRender ?? 0) + 1; this.debug.mark(); cx.notify(); } });
-    let el;
+    return this.draw("renderError", () => this.renderChat(cx));
+  }
+
+  // A render that throws keeps the last frame: say why in the dump (and on screen).
+  draw(key, render) {
     try {
-      el = this.renderChat(cx);
+      const el = render();
+      this[key] = null;
+      return el;
     } catch (e) {
-      // A render that throws keeps the last frame: say why in the dump (and on screen).
-      this.renderError = `${message(e)} ${String(e?.stack ?? "").split("\n").slice(0, 4).join(" | ")}`;
+      this[key] = `${message(e)} ${String(e?.stack ?? "").split("\n").slice(0, 4).join(" | ")}`;
       this.debug.mark();
-      return div().p(16).text_color(theme().ansi1).child(`render failed: ${this.renderError}`);
+      return div().p(16).text_color(theme().ansi1).child(`render failed: ${this[key]}`);
     }
-    this.renderError = null;
-    return el;
+  }
+
+  timelineRows() {
+    if (this.rowsVersion !== this.store.version) {
+      const rows = space(buildRows(this.store.items, this.store.state));
+      this.children = rows.children;
+      this.rows = rows.flatMap(answerRows);
+      this.rowsVersion = this.store.version;
+    }
+    return this.rows;
   }
 
   renderChat(cx) {
     this.renders = (this.renders ?? 0) + 1;
     const t = theme();
     const s = this.store.state;
-    if (this.rowsVersion !== this.store.version) {
-      const rows = space(buildRows(this.store.items, s));
-      this.children = rows.children;
-      this.rows = rows.flatMap(answerRows);
-      this.rowsVersion = this.store.version;
-    }
-    const rows = this.rows;
     const c = this.ctx(t);
     const empty = this.isEmpty();
     const banner = this.banner(t);
@@ -2362,7 +2463,7 @@ export default class HerdrChat extends View {
         .child(div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
         .children([branchChip(this, t, { width: this.colW() })].filter(Boolean)));
     let root = v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
-      .on_size_change((sz, cx) => { if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); } })
+      .on_size_change((sz, cx) => { if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); this.refreshChat(); } })
       .on_drop((e, cx) => this.drop(e.paths ?? [], cx))
       .children(this.sub ? [this.subBar(t)] : [])
       .children(banner ? [div().flex_none().pt(10).child(this.column(div().child(banner)))] : []);
@@ -2370,18 +2471,14 @@ export default class HerdrChat extends View {
 
     if (empty) {
       // Startup notices (an extension's warning) don't end the empty state: they show under it.
-      const notes = rows.filter((r) => r.kind === "item" && r.item.kind === "notice").slice(-3);
+      const notes = this.timelineRows().filter((r) => r.kind === "item" && r.item.kind === "notice").slice(-3);
       return this.hud(root.child(v_flex().flex_1().min_h(0).justify_center().pb(40)
         .child(this.column(v_flex().gap(18).child(emptyState(this, t)).child(bottom)
           .when(notes.length > 0, (e) => e.child(v_flex().gap(2).children(notes.map((r) => row(r, c)))))))));
     }
-    const timeline = this.timeline.view(rows, (r) => this.column(row(r, c)), {
-      onNearTop: () => this.wantOlder(),
-      thumb: alpha(t.muted, 0.35),
-    });
     return this.hud(root
       .child(div().relative().flex_1().min_h(0).flex().flex_col()
-        .child(timeline)
+        .child(this.transcriptView)
         // Scrolled up: a band of background at the bottom edge, so ↓ Latest sits on it, never on text.
         .when(!this.timeline.sticky, (e) => e.child(div().absolute().bottom(0).left(0).right(0).h(16).bg(alpha(t.background, 0.92)))))
       // ↓ Latest sits on the timeline's bottom edge, over the gap above the composer, not the text.
@@ -2399,15 +2496,11 @@ export default class HerdrChat extends View {
     return this.debug?.fps ? el.relative().child(fps_monitor()) : el;
   }
 
-  // From render: only notice; tick() fetches.
-  wantOlder() {
-    if (this.store.hasOlder && !this.loadingOlder && this.store.items.length) this.olderWanted = true;
-  }
-
+  // Queue one page after this render, without waiting for the maintenance tick.
   fetchOlder(cx) {
-    this.olderWanted = false;
+    if (this.loadingOlder || !this.store.hasOlder || !this.store.items.length || this.conn.status !== "connected") return;
     this.loadingOlder = true;
-    const before = this.store.items[0]?.id;
+    const before = this.store.items[0].id;
     cx.spawn(async (cx) => {
       try {
         const d = await this.req("history", { before, limit: 100 }, cx);
@@ -2416,6 +2509,7 @@ export default class HerdrChat extends View {
         this.store.prepend(older, d?.hasOlder);
       } catch (e) {
         this.flash(`history: ${message(e)}`, cx);
+        await cx.sleep(1000); // Don't retry on every redraw while parked at the top.
       } finally {
         this.loadingOlder = false;
         this.debug.mark();
