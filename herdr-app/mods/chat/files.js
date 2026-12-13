@@ -5,7 +5,7 @@
 //    of the chat's tab (beside it, like the TUI hand-off), in the chat's folder.
 
 import { appHome, exec, hc, readTextFile } from "herdr";
-import { PLATFORM, backendPath } from "./platform.js";
+import { PLATFORM, backendPath, routeLinkedFile } from "./platform.js";
 
 let editorCache = null;
 
@@ -49,11 +49,16 @@ async function editorArgv() {
   return editorCache;
 }
 
-// {path (absolute), line, cwd, tab, space} → {how: "herdr-nvim" | "editor", terminal?}
+// {path (absolute), line, cwd, tab, space, link?} → {how: "desktop" | "herdr-nvim" | "editor", terminal?}
 export async function openFile(o) {
   // Windows: a network path (\\server\share, //server, \\?\UNC) makes Windows sign in to that server with the
   // person's credentials (NTLM), and a tool's output names it: never opened.
-  if (PLATFORM.win && /^[\\/]{2}/.test(o.path ?? "")) throw new Error(`not opening a network path: ${o.path}`);
+  if (/^[\\/]{2}/.test(o.path ?? "")) throw new Error(`not opening a network path: ${o.path}`);
+  if (o.link) {
+    const { path, desktop } = await routeLinkedFile(o.path, o.line);
+    if (desktop) return { how: "desktop" };
+    o = { ...o, path };
+  }
   o = { ...o, path: backendPath(o.path), cwd: backendPath(o.cwd) };
   const nvim = await herdrNvim();
   if (nvim && o.tab) {
