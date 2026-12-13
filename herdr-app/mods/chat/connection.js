@@ -104,6 +104,7 @@ export class Connection {
     this.error = null;
     this.link = null;
     this.pending = new Map();
+    this.initialSends = [];
     this.nextId = 1;
     this.closed = false;
     this.attempt = 0;
@@ -139,10 +140,19 @@ export class Connection {
     return runs && age < START_MAX;
   }
 
+  get awaitingFirstConnection() {
+    return !this.closed && !this.connects && !this.o.attachOnly && !this.startFailed && this.autoStart;
+  }
+
+  failInitialSends(why) {
+    for (const { reject } of this.initialSends.splice(0)) reject(new NotTaken(why));
+  }
+
   set(status, error, cx) {
     if (this.status === status && this.error === error) return;
     this.status = status;
     this.error = error ?? null;
+    if (status === "failed" || status === "stopped") this.failInitialSends(error ?? "not connected to the host");
     this.o.onChange?.(cx);
   }
 
@@ -197,6 +207,7 @@ export class Connection {
     }
     this.link = link;
     try {
+      if (this.closed) return;
       await link.send({ t: "hello", v: 1, token: entry.token, client: "mod", deltas: true });
       let welcomed = false;
       for (let texts; (texts = await link.next()) !== null; ) {
@@ -209,6 +220,7 @@ export class Connection {
           }
         }
         for (const rec of recs) {
+          if (this.closed) return;
           if (rec.t === "welcome") {
             welcomed = true;
             this.welcome = rec;
@@ -216,6 +228,10 @@ export class Connection {
             this.attempt = 0;
             this.autoStart = false;
             this.set("connected", null, cx);
+            // Welcome authenticates the link; the host already accepts send while the agent starts.
+            for (const { args, timeout, resolve, reject } of this.initialSends.splice(0)) {
+              this.req("send", args, { timeout }).then(resolve, reject);
+            }
           } else if (rec.t === "res") {
             const p = this.pending.get(rec.id);
             if (p) {
@@ -252,7 +268,15 @@ export class Connection {
     }
     // A start that failed stays failed (its error shown) until Retry (restart).
     if (this.startFailed) return;
-    if (this.hostTerminal() || this.startPending()) {
+    const hostTerminal = this.hostTerminal();
+    const startPending = this.startPending();
+    if (!this.connects && this.started && !startPending && (!hostTerminal || hostTerminal.address === this.started.address)) {
+      this.started = null;
+      this.startFailed = true;
+      this.set("failed", hostTerminal ? "The chat's host didn't connect" : "The chat's host stopped before connecting", cx);
+      return;
+    }
+    if (hostTerminal || startPending) {
       this.set(this.connects ? "reconnecting" : "starting", null, cx);
       return;
     }
@@ -324,7 +348,13 @@ export class Connection {
 
   req(op, args = {}, { timeout = 30000 } = {}) {
     const link = this.link;
-    if (!link || this.status !== "connected") return Promise.reject(new NotTaken("not connected to the host"));
+    if (this.closed || !link || this.status !== "connected") {
+      if (op === "send" && this.awaitingFirstConnection) {
+        return new Promise((resolve, reject) => this.initialSends.push({ args, timeout, resolve, reject }));
+      }
+      const error = op === "send" && this.startFailed ? this.error : null;
+      return Promise.reject(new NotTaken(error ?? "not connected to the host"));
+    }
     const id = `m${this.nextId++}`;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject, op, deadline: Date.now() + timeout });
@@ -346,6 +376,7 @@ export class Connection {
 
   close() {
     this.closed = true;
+    this.failInitialSends("the chat closed before connecting");
     this.resync();
   }
 }

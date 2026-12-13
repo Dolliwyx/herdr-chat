@@ -175,7 +175,8 @@ export default class HerdrChat extends View {
       this.keepHostHidden(this.myPane(), cx);
     });
     this.composer.focus();
-    cx.timer.after(400, () => this.composer.focus());
+    cx.timer.after(0, () => this.focusInput());
+    cx.timer.after(400, () => this.focusInput());
     // The right-click menu's Open as a chat tab (chat-menu): straight on to the tab.
     if (this.peekMode && p.then === "tab") this.openAsTab(cx);
   }
@@ -941,6 +942,7 @@ export default class HerdrChat extends View {
     }
     this.composer.clear();
     this.timeline.toBottom();
+    // Connection keeps a startup send until the host welcomes us; clearing here leaves a fresh draft.
     // A failed send's draft goes back to the composer (a rejection after the host answered `pending`
     // comes back as `editorText` instead). A send that timed out or lost the link may have gone through
     // all the same: the draft comes back, with a warning.
@@ -2208,6 +2210,8 @@ export default class HerdrChat extends View {
     if (c.status === "stopped" && this.byeAt) return row(t.muted, icon("info", 13), "This chat was closed: its session moved to another chat (Take over there).", restart("Reopen here"));
     if (c.status === "stopped") return row(t.blocked, icon("alert", 13), "The chat's host stopped. The session is kept.", restart("Restart"));
     if (c.status === "failed") return row(t.ansi1, icon("alert", 13), c.error ?? "Couldn't start the host", restart("Retry"));
+    if (c.awaitingFirstConnection && this.isEmpty() &&
+        (c.status === "starting" || c.status === "reconnecting" || (c.status === "connecting" && (!c.error || c.error === "waiting for the chat's tab")))) return null;
     if (c.status === "starting") return row(t.muted, spinner(12), `Starting ${this.providerName()}…`);
     if (c.status === "connecting" && !this.store.loaded) return row(t.muted, spinner(12), c.error ? `Connecting… (${c.error})` : "Connecting…");
     if (c.status === "reconnecting" || c.status === "connecting") return row(t.blocked, spinner(12), "Reconnecting…");
@@ -2233,7 +2237,8 @@ export default class HerdrChat extends View {
 
   // A new chat: nothing said yet (startup notices don't count).
   isEmpty() {
-    return this.store.loaded && !this.store.hasOlder && !this.store.items.some((it) => it.kind !== "notice") && !this.store.working();
+    if (!this.store.loaded) return !this.sub && !this.conn.o.session && !this.conn.entry?.sessionFile;
+    return !this.store.hasOlder && !this.store.items.some((it) => it.kind !== "notice") && !this.store.working();
   }
 
   // What the activity line says while Pi works or waits.
