@@ -98,19 +98,21 @@ export function assistantEnd(m: Rec): EventOf<"assistant_end"> {
   };
 }
 
-function agentProgress(d: Rec) {
-  return { toolUses: num(d.toolUses), turns: num(d.turnCount), ...(d.status === "background" ? { background: true } : {}) };
+function agentProgress(d: Rec, background = false) {
+  return { toolUses: num(d.toolUses), turns: num(d.turnCount), ...(background ? { background: true } : {}) };
 }
 
 function toolEnd(ev: Rec, result: Rec, background: Map<string, string>): EventOf<"tool_ended"> {
   const name = str(ev.toolName) ?? "tool";
   const callId = String(ev.toolCallId);
   const d = name === "Agent" ? result?.details : undefined;
-  if (d?.status === "background" && str(d.agentId)) background.set(d.agentId, callId);
+  const isError = ev.isError === true || d?.status === "error" || d?.status === "stopped";
+  const detachedId = !isError && d?.status === "background" ? str(d.agentId) : undefined;
+  if (detachedId) background.set(detachedId, callId);
   return {
-    type: "tool_ended", callId, name, args: ev.args, isError: ev.isError === true || d?.status === "error" || d?.status === "stopped",
+    type: "tool_ended", callId, name, args: ev.args, isError,
     output: resultText(result), images: resultImages(result), result, durationMs: num(d?.durationMs) ?? num(ev.durationMs),
-    ...(d ? { agent: agentProgress(d) } : {}),
+    ...(d ? { agent: agentProgress(d, !!detachedId) } : {}),
   };
 }
 
@@ -124,12 +126,11 @@ function customEvents(m: Rec, background: Map<string, string>, ts?: number): Nor
     const batch = [d, ...(Array.isArray(d.others) ? d.others : [])];
     for (const x of batch) {
       const callId = background.get(x?.id);
-      const output = str(x?.error) || str(x?.resultPreview);
-      if (!callId || !output) continue;
+      if (!callId || (x.status !== "completed" && x.status !== "error" && x.status !== "stopped")) continue;
       background.delete(x.id);
       events.push({
         type: "tool_ended", name: "Agent", callId, agent: agentProgress(x), durationMs: num(x.durationMs),
-        isError: x.status === "error" || x.status === "stopped", output, ts,
+        isError: x.status !== "completed", output: str(x.error) || str(x.resultPreview) || "", ts,
       });
     }
     if (events.length === batch.length) return events;
@@ -245,6 +246,7 @@ export class PiAdapter implements ProviderAdapter {
     pi.onExit = (info) => {
       if (this.proc !== pi) return;
       this.proc = null;
+      this.background.clear();
       host.emit({
         type: "exited", code: info.code, signal: info.signal, stderrTail: info.stderr,
         ...(info.spawnError ? { spawnError: info.spawnError } : {}), command: this.opts.command,
@@ -292,6 +294,7 @@ export class PiAdapter implements ProviderAdapter {
     const pi = this.proc;
     if (!pi) return;
     this.proc = null;
+    this.background.clear();
     if (this.probeTimer) clearTimeout(this.probeTimer);
     this.probeTimer = null;
     await pi.stop();
@@ -469,7 +472,8 @@ export class PiAdapter implements ProviderAdapter {
         return;
       }
       case "setStatus":
-        this.emit({ type: "status", key: String(ev.statusKey ?? ""), text: typeof ev.statusText === "string" && ev.statusText.length ? ev.statusText : null });
+        if (ev.statusKey === "herdr-chat:agent") this.onBackgroundProgress(ev.statusText);
+        else this.emit({ type: "status", key: String(ev.statusKey ?? ""), text: typeof ev.statusText === "string" && ev.statusText.length ? ev.statusText : null });
         return;
       case "setWidget":
         this.emit({
@@ -487,6 +491,17 @@ export class PiAdapter implements ProviderAdapter {
         // An unknown method that may await an answer: cancel it so Pi doesn't hang.
         if (id) this.proc?.write({ type: "extension_ui_response", id, cancelled: true });
     }
+  }
+
+  private onBackgroundProgress(value: unknown): void {
+    if (typeof value !== "string") return;
+    let d: Rec | null;
+    try { d = JSON.parse(value); } catch { return; }
+    if (typeof d?.id !== "string") return;
+    const callId = this.background.get(d.id);
+    if (!callId || !Number.isSafeInteger(d.toolUses) || d.toolUses < 0) return;
+    if (d.turnCount !== undefined && (!Number.isSafeInteger(d.turnCount) || d.turnCount < 0)) return;
+    this.emit({ type: "tool_progress", callId, name: "Agent", agent: { background: true, toolUses: d.toolUses, turns: d.turnCount } });
   }
 
   /**

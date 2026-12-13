@@ -9,7 +9,7 @@
 //   - when a session opens locked (`pi --session <file>`, `-c`): asks whether
 //     to quit, and warns if the person stays.
 // A lock whose pid is dead is stale and ignored. The host's own Pi child runs
-// with HERDR_CHAT_HOST=1, where this extension does nothing.
+// with HERDR_CHAT_HOST=1, where this extension only reports live agent counts.
 //
 // In a herdr-core terminal (HC_TERMINAL_ID), it also labels that terminal
 // with the session it opens (`herdr-chat.session=<file>`, on start and on every
@@ -19,6 +19,7 @@
 // Installed by herdr-chat's install.sh into ~/.pi/agent/extensions/.
 
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -86,8 +87,73 @@ function labelSession(file: string | undefined) {
   }));
 }
 
+function reportAgentActivity(pi: ExtensionAPI) {
+  const channel = "subagents:rpc:get";
+  type Counts = { toolUses: number; turnCount?: number };
+  type Snapshot = Counts & { id: string; status: string };
+  const active = new Map<string, { last: string; unsubscribe?: () => void }>();
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  function forget(id: string) {
+    active.get(id)?.unsubscribe?.();
+    active.delete(id);
+    if (active.size === 0) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  }
+
+  for (const event of ["subagents:completed", "subagents:failed"]) {
+    pi.events.on(event, (data) => {
+      const id = (data as { id?: unknown } | null)?.id;
+      if (typeof id === "string") forget(id);
+    });
+  }
+  pi.on("session_shutdown", () => {
+    for (const id of active.keys()) forget(id);
+  });
+
+  // The tool result message follows tool_execution_end, which gives the host the agent id.
+  pi.on("message_end", ({ message }, ctx) => {
+    if (ctx.mode !== "rpc" || message.role !== "toolResult" || message.toolName !== "Agent" || message.isError) return;
+    const details = message.details as (Partial<Counts> & { status?: string; agentId?: string }) | undefined;
+    const id = details?.agentId;
+    if (details?.status !== "background" || typeof id !== "string" || !id || active.has(id)) return;
+    active.set(id, { last: JSON.stringify({ id, toolUses: details.toolUses, turnCount: details.turnCount }) });
+    timer ??= setInterval(() => {
+      for (const [id, state] of active) {
+        if (state.unsubscribe) {
+          forget(id); // No RPC reply within one poll period.
+          continue;
+        }
+        const requestId = randomUUID();
+        state.unsubscribe = pi.events.on(`${channel}:reply:${requestId}`, (data) => {
+          state.unsubscribe?.();
+          state.unsubscribe = undefined;
+          const reply = data as { success?: boolean; data?: { agent?: Snapshot } } | null;
+          const agent = reply?.success === true ? reply.data?.agent : undefined;
+          if (agent?.id !== id || (agent.status !== "running" && agent.status !== "queued")) {
+            forget(id);
+            return;
+          }
+          if (!Number.isSafeInteger(agent.toolUses) || agent.toolUses < 0) return;
+          // The installed RPC exposes toolUses, but not turnCount. Leave unknown counts unset.
+          const { toolUses, turnCount } = agent;
+          const turns = typeof turnCount === "number" && Number.isSafeInteger(turnCount) && turnCount >= 0 ? turnCount : undefined;
+          const status = JSON.stringify({ id, toolUses, turnCount: turns });
+          if (status === state.last) return;
+          state.last = status;
+          ctx.ui.setStatus("herdr-chat:agent", status);
+        });
+        pi.events.emit(channel, { requestId, agentId: id });
+      }
+    }, 500);
+    timer.unref();
+  });
+}
+
 export default function herdrChatLock(pi: ExtensionAPI) {
-  if (process.env.HERDR_CHAT_HOST === "1") return;
+  if (process.env.HERDR_CHAT_HOST === "1") return reportAgentActivity(pi);
 
   pi.on("session_before_switch", async (event, ctx) => {
     if (event.reason !== "resume") return;

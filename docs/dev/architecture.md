@@ -37,7 +37,10 @@ Herdr tab
   (`claim.ts`; protocol.md "One host per chat").
 - Writes the chat registry and a lock on the session file (`registry.ts`).
   The Pi extension `extension/herdr-chat-lock.ts` reads that lock, so a Pi
-  TUI never writes a session a chat has open.
+  TUI never writes a session a chat has open. In hosted Pi the extension
+  instead relays background agent counts to the Pi adapter through a private
+  `herdr-chat:agent` status. Without the extension, launches and completion
+  notifications still update the card, but intermediate counts are unavailable.
 
 ## The mods (`herdr-app/mods/`)
 

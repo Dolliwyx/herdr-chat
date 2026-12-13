@@ -7,10 +7,29 @@
     {"assistant":{"text":"Checking examples next.","tools":[{"id":"b","name":"Agent","args":{"description":"Check examples","subagent_type":"Explore","run_in_background":true}}]}},
     {"tool":{"id":"b","name":"Agent","output":"Agent launched","details":{"status":"background","agentId":"job","durationMs":0}}},
     {"wait":650},
+    {"ui":{"method":"setStatus","statusKey":"herdr-chat:agent","statusText":"{\"id\":\"job\",\"toolUses\":2,\"turnCount\":1}"}},
+    {"ui":{"method":"setStatus","statusKey":"herdr-chat:agent","statusText":"{\"id\":\"job\",\"toolUses\":99,\"turnCount\":-1}"}},
+    {"ui":{"method":"setStatus","statusKey":"herdr-chat:agent","statusText":"{\"id\":\"unknown\",\"toolUses\":99,\"turnCount\":2}"}},
+    {"ui":{"method":"setStatus","statusKey":"herdr-chat:agent","statusText":"not JSON"}},
+    {"wait":900},
     {"emit":[
       {"type":"message_start","message":{"role":"custom","customType":"subagent-notification","display":true,"content":"Agent finished","details":{"id":"job","description":"Check examples","status":"completed","resultPreview":"Examples pass.","durationMs":1500,"toolUses":4}}},
       {"type":"message_end","message":{"role":"custom","customType":"subagent-notification","display":true,"content":"Agent finished","details":{"id":"job","description":"Check examples","status":"completed","resultPreview":"Examples pass.","durationMs":1500,"toolUses":4}}}
     ]},
+    {"ui":{"method":"setStatus","statusKey":"herdr-chat:agent","statusText":"{\"id\":\"job\",\"toolUses\":99}"}},
     {"assistant":{"text":"Review complete."}}
+  ],
+  "prompts": [
+    {"match":"^Abort parent$","steps":[
+      {"assistant":{"tools":[{"id":"c","name":"Agent","args":{"description":"Keep checking","run_in_background":true}}]}},
+      {"tool":{"id":"c","name":"Agent","output":"Background launch","details":{"status":"background","agentId":"abort-job"}}},
+      {"ui":{"method":"setStatus","statusKey":"herdr-chat:agent","statusText":"{\"id\":\"abort-job\",\"toolUses\":3}"}},
+      {"hang":true}
+    ]},
+    {"match":"^Settle parent$","steps":[
+      {"ui":{"method":"setStatus","statusKey":"herdr-chat:agent","statusText":"{\"id\":\"abort-job\",\"toolUses\":8}"}},
+      {"assistant":{"text":"Parent done."}}
+    ]},
+    {"match":"^Crash Pi$","steps":[{"crash":7}]}
   ]
 }

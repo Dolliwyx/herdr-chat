@@ -418,9 +418,11 @@ function agentCard(it, d, c) {
   const open = c.expanded.has(`kids:${it.id}`);
   const live = open ? [] : cardLive(it, c.children);
   const p = d.progress;
+  const backgroundRunning = p?.background && it.status === "running";
+  const showToolUses = p?.toolUses != null && !(backgroundRunning && p.toolUses === 0);
   const stats = kids.length ? plural(kids.length, "step") : [
     p?.background ? "Background" : "",
-    p?.toolUses != null ? plural(p.toolUses, "tool use") : "",
+    showToolUses ? plural(p.toolUses, "tool use") : "",
     p?.turns ? plural(p.turns, "turn") : "",
   ].filter(Boolean).join(" · ");
   const head = h_flex().id(`agent-${it.id}`).h(34).px(10).gap(8).items_center().cursor_pointer()
@@ -448,7 +450,7 @@ function agentCard(it, d, c) {
         .cursor_pointer().on_click((_e, cx) => c.more(it.id, cx)).child("Show all")))
       .child(div().text_size(13.5).child(prose(`result-${it.id}`, out || (it.status === "running" ? "Running…" : "No output"), c.openLink)))
       .when(Boolean(out), (e) => e.child(copyButton(`out:${it.id}`, out, c, { label: "Copy output" })));
-  } else if (!kids.length && it.status === "running" && it.output) {
+  } else if (!kids.length && it.status === "running" && !backgroundRunning && it.output) {
     body = div().border_t_1().border_color(c.line).px(10).py(6).text_size(12).text_color(t.muted).truncate().child(it.output);
   }
   return v_flex().rounded(10).overflow_hidden().border_1().border_color(it.status === "error" ? alpha(t.ansi1, 0.45) : t.border).bg(t.surface)

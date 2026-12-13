@@ -20,7 +20,10 @@ async function load(env: Record<string, string | undefined>) {
   for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k];
   const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
   const mod = await import(pathToFileURL(EXT).href); // a file URL: Windows paths are no import specifiers
-  mod.default({ on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => (handlers[name] = fn) });
+  mod.default({
+    on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => (handlers[name] = fn),
+    events: { on: () => () => {} },
+  });
   const start = (file: string) => handlers.session_start?.({ reason: "startup" }, { hasUI: false, sessionManager: { getSessionFile: () => file } });
   return { handlers, start, restore: () => { process.env = saved; } };
 }
@@ -56,7 +59,8 @@ test("lock extension: no label outside a core terminal, nor in a chat host's own
   try { outside.start("/s/a.jsonl"); } finally { outside.restore(); }
   const host = await load({ HC_TERMINAL_ID: "t8", HERDR_CHAT_HC: hc, FAKE_HC_DIR: dir, HERDR_CHAT_HOST: "1" });
   try {
-    assert.equal(host.handlers.session_start, undefined, "the extension stays out of the host's Pi");
+    host.start("/s/a.jsonl");
+    assert.equal(host.handlers.session_before_switch, undefined, "hosted Pi does not honor the TUI lock");
   } finally {
     host.restore();
   }

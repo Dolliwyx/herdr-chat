@@ -483,23 +483,27 @@ export class Timeline {
       }
       case "tool_ended": {
         const t = this.toolItem(ev.callId, ev.name, ev.args, now);
-        this.endTool(t, ev);
+        this.endTool(t, ev, now);
         return true;
       }
     }
     return false;
   }
 
-  private endTool(t: ToolItem, ev: EventOf<"tool_ended">): void {
+  private endTool(t: ToolItem, ev: EventOf<"tool_ended">, now: number): void {
     const text = ev.lostBytes ? `[output too large to show: ${(ev.lostBytes / 1048576).toFixed(1)} MiB]` : ev.output;
-    this.setToolOutput(t, text);
+    const wasDetached = t.detail.type === "agent" && t.detail.progress?.background;
+    // A detached completion need not include a preview; keep the launch output then.
+    if (text || !wasDetached) this.setToolOutput(t, text);
     if (ev.lostBytes) t.outputTruncated = true;
     if (!t.imageFiles && ev.images?.length) this.attachImages(t, ev.images);
     const ran = t.status !== "pending";
-    t.status = ev.declined ? "declined" : ev.isError ? "error" : "done";
+    // The tool call returned, but its detached agent has not finished.
+    const detached = ev.agent?.background === true;
+    t.status = ev.declined ? "declined" : ev.isError ? "error" : detached ? "running" : "done";
     if (ev.agent && t.detail.type === "agent") t.detail.progress = ev.agent;
-    if (ev.durationMs !== undefined) t.durationMs = ev.durationMs;
-    else if (ran) t.durationMs ??= Math.max(0, Date.now() - t.ts);
+    if (!detached && ev.durationMs !== undefined) t.durationMs = ev.durationMs;
+    else if (!detached && ran) t.durationMs ??= Math.max(0, now - t.ts);
     t.detail = applyResult(this.tools, t.name, t.detail, ev.result, ev.isError, text, this.cwd);
     this.dirty.add(t.id);
   }
@@ -586,6 +590,7 @@ export class Timeline {
         }
         this.dirty.add(it.id);
       } else if (it.kind === "tool" && (it.status === "pending" || it.status === "running")) {
+        if (reason !== "exited" && it.detail.type === "agent" && it.detail.progress?.background) continue;
         it.status = "error";
         const note = reason === "exited" ? `${agent} exited before this tool finished.` : reason === "aborted" ? "Aborted." : "This tool did not report a result.";
         this.setToolOutput(it, (this.fullOutput.get(it.id) ?? it.output) + (it.output ? "\n" : "") + note);

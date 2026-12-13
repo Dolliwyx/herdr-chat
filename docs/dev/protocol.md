@@ -461,7 +461,7 @@ marks it with a "(Recommended)" suffix, which stays in the label because the ans
 // tool items: status may be "declined" (a permission was denied or the tool was blocked by a rule)
 ToolDetail +=
   | { type: "web"; tool: "fetch" | "search"; url?: string; query?: string }
-  | { type: "agent"; description: string; agentType?: string; progress?: { toolUses?: number; turns?: number; background?: boolean } } // subagent: output is live activity, then the result. A done background launch may receive a later completion on the same card.
+  | { type: "agent"; description: string; agentType?: string; progress?: { toolUses?: number; turns?: number; background?: boolean } } // A background launch stays running across parent turns. Activity updates and the final result use the same card; counts may be unavailable until completion.
 ```
 
 ### Ops
