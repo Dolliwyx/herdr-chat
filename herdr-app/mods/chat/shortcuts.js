@@ -20,6 +20,7 @@ export const SHORTCUTS = {
   model: "Choose the model",
   effort: "Choose the thinking level (effort)",
   cycleEffort: "Next thinking level (effort)",
+  previousEffort: "Previous thinking level (effort)",
   mode: "Choose the permission mode",
   cycleMode: "Next permission mode (next thinking level for an agent without modes)",
   stop: "Stop the agent",
@@ -40,7 +41,7 @@ const COMPOSER = ["HerdrChatEmpty > Input", "HerdrChatComposer > Input", "HerdrC
 // Sending is the composer's with text in it (or images): in a menu Enter picks,
 // on an empty composer with an approval card it answers (composer.js).
 const SENDING = ["HerdrChatEmpty > Input", "HerdrChatComposer > Input"];
-const ONLY = { cycleMode: COMPOSER, cycleEffort: COMPOSER, steer: SENDING, followUp: SENDING };
+const ONLY = { cycleMode: COMPOSER, cycleEffort: COMPOSER, previousEffort: COMPOSER, steer: SENDING, followUp: SENDING };
 // The composer can't send without these: used when keys.default.json can't be read.
 const FALLBACK = { steer: "enter", followUp: "alt-enter" };
 

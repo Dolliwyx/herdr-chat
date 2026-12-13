@@ -1184,6 +1184,7 @@ export default class HerdrChat extends View {
         if (!this.hasThinking()) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
         return toggle("thinking", () => this.openThinkingPicker(cx));
       case "cycleEffort": return this.cycleEffort(cx);
+      case "previousEffort": return this.cycleEffort(cx, -1);
       case "mode": return toggle("permission", () => this.openModePicker(cx));
       case "cycleMode": return this.cycleMode(cx);
       case "stop":
@@ -1221,12 +1222,14 @@ export default class HerdrChat extends View {
     this.fire("set_permission_mode", { mode: next.id }, cx);
   }
 
-  // The next thinking level (effort) the current model allows, wrapping around.
-  cycleEffort(cx) {
+  // Cycle through the levels the current model allows, wrapping at either end.
+  cycleEffort(cx, step = 1) {
     if (!this.hasThinking()) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
     const levels = this.thinkingLevels();
     if (!levels.length) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
-    const next = levels[(levels.indexOf(this.store.state.thinking) + 1) % levels.length]; // unknown or unset: the first
+    const current = levels.indexOf(this.store.state.thinking);
+    const index = current < 0 && step < 0 ? 0 : current;
+    const next = levels[(index + step + levels.length) % levels.length];
     this.flash(`Thinking: ${next}`, cx);
     this.fire("set_thinking", { level: next }, cx);
   }
